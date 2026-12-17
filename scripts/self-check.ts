@@ -69,6 +69,46 @@ if (fromPdf.kind === "questions") {
 }
 assert.ok(prepareExamText("1. 题干 A. 甲 B. 乙").includes("\nA."));
 
+const keyed = parseImport(
+  ["第 1 章", "1、python 是一种_____类型的语言。", "A、机器语言", "B、解释", "C、编译", "D、汇编语言", "2、输出是", "A、4 B、5 C、1 D、错误", "第 1 章", "1-2 BC"].join("\n"),
+  "text",
+);
+assert.equal(keyed.kind, "questions");
+if (keyed.kind === "questions") {
+  assert.equal(keyed.result.drafts.length, 2);
+  assert.equal(keyed.result.drafts[0]?.type, "single");
+  assert.equal(keyed.result.drafts[0]?.answerText, "B");
+  assert.equal(keyed.result.drafts[0]?.options[1], "解释");
+  assert.equal(keyed.result.drafts[0]?.chapter, "第 1 章");
+  assert.equal(keyed.result.drafts[0]?.include, true);
+  assert.equal(keyed.result.drafts[1]?.options.length, 4);
+  assert.equal(keyed.result.drafts[1]?.answerText, "C");
+}
+
+const loose = parseImport(
+  ["1、读操作方法是", "A、read B、readline C、readall D readtext", "2、命令是", ".A、fd() B、seth() C、right() D、circle()", "1-2 DA"].join("\n"),
+  "text",
+);
+assert.equal(loose.kind, "questions");
+if (loose.kind === "questions") {
+  assert.equal(loose.result.drafts[0]?.options[3], "readtext");
+  assert.equal(loose.result.drafts[0]?.answerText, "D");
+  assert.equal(loose.result.drafts[1]?.options[0], "fd()");
+  assert.equal(loose.result.drafts[1]?.answerText, "A");
+}
+
+const decimalStem = parseImport(
+  ["12、输出结果是", "A、1.50", "B、1", "13.1.5 的结果属于哪种类型", "A、整数", "B、浮点", "12-13 AB"].join("\n"),
+  "text",
+);
+assert.equal(decimalStem.kind, "questions");
+if (decimalStem.kind === "questions") {
+  assert.equal(decimalStem.result.drafts.length, 2);
+  assert.equal(decimalStem.result.drafts[1]?.stem.includes("哪种类型"), true);
+  assert.equal(decimalStem.result.drafts[1]?.answerText, "B");
+  assert.equal(decimalStem.result.drafts[0]?.options[0], "1.50");
+}
+
 const diff = diffChars("职业活", "职业活动");
 assert.ok(diff.stdSegs.some((seg) => seg.type === "missing" && seg.text.includes("动")));
 assert.ok(diff.userSegs.some((seg) => seg.type === "same"));

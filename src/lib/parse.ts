@@ -462,13 +462,85 @@ function cleanLine(raw: string): string {
   return raw.replace(/^\s{0,3}#{1,6}\s*/, "").replace(/\*\*/g, "").replace(/^\s*>\s?/, "");
 }
 
-function matchQuestionStart(line: string): string | null {
+function matchQuestionStart(line: string): { number: number; rest: string; followsDecimal?: boolean } | null {
   const trimmed = line.trim();
-  const paren = trimmed.match(/^[（(]\s*\d{1,4}\s*[）)]\s*(.*)$/);
-  if (paren) return paren[1] ?? "";
-  const numbered = trimmed.match(/^(?:第\s*)?\d{1,4}\s*[.、)）]\s*(.*)$/);
-  if (numbered) return numbered[1] ?? "";
-  return null;
+  const paren = trimmed.match(/^[（(]\s*(\d{1,4})\s*[）)]\s*(.*)$/);
+  if (paren) return { number: Number(paren[1]), rest: paren[2] ?? "" };
+  const numbered = trimmed.match(/^(?:第\s*)?(\d{1,4})\s*([.、)）])\s*(.*)$/);
+  if (!numbered) return null;
+  const rest = numbered[3] ?? "";
+  const followsDecimal = numbered[2] === "." && /^\d/.test(rest);
+  if (followsDecimal && !(/[\u3400-\u9fff]/.test(rest) && rest.length > 8)) return null;
+  return { number: Number(numbered[1]), rest, followsDecimal };
+}
+
+function splitInlineOptions(line: string): string[] {
+  const normalized = line.normalize("NFKC").replace(/^[.。]\s*(?=[A-H]\s*[.、)）])/i, "");
+  const hits = [...normalized.matchAll(/([A-H])\s*[.、)）]\s*/gi)].filter((hit) => {
+    const at = hit.index ?? 0;
+    return at === 0 || /\s/.test(normalized[at - 1] ?? "");
+  });
+  if (hits.length < 2) return [line];
+  const letters = hits.map((hit) => (hit[1] ?? "").toUpperCase());
+  const sequential = letters.every((letter, index) => index === 0 || letter.charCodeAt(0) === (letters[index - 1] ?? "").charCodeAt(0) + 1);
+  if (!sequential) return [line];
+  const bounds = hits.map((hit) => hit.index ?? 0);
+  const lastLetter = letters[letters.length - 1] ?? "A";
+  const nextLetter = String.fromCharCode(lastLetter.charCodeAt(0) + 1);
+  if (nextLetter <= "H") {
+    const lastStart = bounds[bounds.length - 1] ?? 0;
+    const bare = new RegExp(`\\s+(${nextLetter})\\s+(\\S.*)$`, "i").exec(normalized.slice(lastStart));
+    if (bare && bare.index > 0) bounds.push(lastStart + bare.index + bare[0].indexOf(bare[1] ?? "D"));
+  }
+  const parts: string[] = [];
+  const head = normalized.slice(0, bounds[0] ?? 0).trim();
+  if (head) parts.push(head);
+  bounds.forEach((start, index) => {
+    const end = index + 1 < bounds.length ? bounds[index + 1] ?? normalized.length : normalized.length;
+    const chunk = normalized.slice(start, end).trim();
+    if (chunk) parts.push(chunk);
+  });
+  return parts.length >= 2 ? parts : [line];
+}
+
+function prettyChapter(name: string): string {
+  const chapter = name.match(/^第(.+)章$/);
+  if (chapter) return `第 ${chapter[1]} 章`;
+  return name;
+}
+
+function assignAnswerKey(blob: string, from: number, to: number): Map<number, string> | null {
+  if (to < from || to - from > 80) return null;
+  const span = to - from + 1;
+  const compact = blob.toUpperCase().replace(/[^A-H]/g, "");
+  const assigned = new Map<number, string>();
+  if (compact.length === span) {
+    for (let index = 0; index < span; index += 1) assigned.set(from + index, compact[index] ?? "");
+    return assigned;
+  }
+  const tokens = blob
+    .toUpperCase()
+    .split(/[\s,，、;；]+/)
+    .filter((token) => /^[A-H]+$/.test(token));
+  if (tokens.length !== span) return null;
+  tokens.forEach((token, index) => assigned.set(from + index, token.split("").join(",")));
+  return assigned;
+}
+
+function takeAnswerKey(raw: string): { from: number; to: number; letters: Map<number, string> } | null {
+  const line = raw.trim().normalize("NFKC");
+  const match = line.match(/^(\d{1,3})\s*[-–—~～至到]\s*(\d{1,3})\s+([A-H][A-H\s,，、]*)$/i);
+  if (!match) return null;
+  const letters = assignAnswerKey(match[3] ?? "", Number(match[1]), Number(match[2]));
+  if (!letters) return null;
+  return { from: Number(match[1]), to: Number(match[2]), letters };
+}
+
+function chapterHeading(line: string): { name: string; rest: string } | null {
+  if (/[.…·]{4,}/.test(line)) return null;
+  const match = line.trim().match(/^(第\s*[0-9０-９一二三四五六七八九十百]+\s*章|模拟考试)(?:答案)?\s*[:：]?\s*(.*)$/);
+  if (!match) return null;
+  return { name: (match[1] ?? "").replace(/\s+/g, ""), rest: (match[2] ?? "").trim() };
 }
 
 function matchOption(line: string): { letter: string; text: string } | null {
@@ -615,19 +687,40 @@ function parseBlock(rawLines: string[], index: number): ImportDraft {
 
 function parseText(text: string): ParseResult {
   const lines = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  const blocks: string[][] = [];
+  const blocks: { number: number; chapter: string; lines: string[] }[] = [];
   const preamble: string[] = [];
-  let current: string[] | null = null;
+  const answerKeys = new Map<string, string>();
+  let chapter = "";
+  let current: { number: number; chapter: string; lines: string[] } | null = null;
+
+  const rememberKey = (raw: string, scope: string) => {
+    const key = takeAnswerKey(raw);
+    if (!key) return false;
+    for (const [number, letters] of key.letters) answerKeys.set(`${scope}#${number}`, letters);
+    return true;
+  };
+
   for (const raw of lines) {
-    const cleaned = cleanLine(raw);
-    const start = matchQuestionStart(cleaned);
-    if (start !== null) {
-      if (current) blocks.push(current);
-      current = [start];
+    const cleaned = cleanLine(raw).trim();
+    if (!cleaned || /^[一二三四五六七八九十]+、\s*\S{1,16}$/.test(cleaned)) continue;
+    const heading = chapterHeading(cleaned);
+    if (heading) {
+      chapter = heading.name;
+      if (heading.rest) rememberKey(heading.rest, chapter);
       continue;
     }
-    if (current) current.push(raw);
-    else if (cleaned.trim()) preamble.push(cleaned.trim());
+    if (rememberKey(cleaned, chapter)) continue;
+    for (const piece of splitInlineOptions(cleaned)) {
+      const start = matchQuestionStart(piece);
+      const continues = start?.followsDecimal && start.number !== (current?.number ?? 0) + 1;
+      if (start && !continues) {
+        if (current) blocks.push(current);
+        current = { number: start.number, chapter, lines: [start.rest] };
+        continue;
+      }
+      if (current) current.lines.push(piece);
+      else preamble.push(piece);
+    }
   }
   if (current) blocks.push(current);
   const fileWarnings: string[] = [];
@@ -637,7 +730,22 @@ function parseText(text: string): ParseResult {
     return { format: "text", bankName: "", drafts: [parseBlock(lines, 0)], fileWarnings };
   }
   if (preamble.join("").length > 40) fileWarnings.push("开头有一段没有题号的文字，没有计入题目。");
-  return { format: "text", bankName: "", drafts: blocks.map((block, index) => parseBlock(block, index)), fileWarnings };
+  let filled = 0;
+  const drafts = blocks.map((block, index) => {
+    const parsed = parseBlock(block.lines, index);
+    const fromKey = parsed.answerText.trim() ? "" : (answerKeys.get(`${block.chapter}#${block.number}`) ?? "");
+    if (fromKey) filled += 1;
+    const chapterName = parsed.chapter || (block.chapter ? prettyChapter(block.chapter) : "");
+    if (!fromKey && chapterName === parsed.chapter) return parsed;
+    return draftBase({
+      ...parsed,
+      include: true,
+      answerText: parsed.answerText.trim() || fromKey,
+      chapter: chapterName,
+    });
+  });
+  if (filled > 0) fileWarnings.push(`已按章节后的答案表填上 ${filled} 道题的答案，题型也按选项和答案判断了。`);
+  return { format: "text", bankName: "", drafts, fileWarnings };
 }
 
 export function parseImport(text: string, hint: "auto" | "json" | "csv" | "text" = "auto"): ImportParse {
