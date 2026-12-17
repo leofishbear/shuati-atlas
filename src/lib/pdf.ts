@@ -72,19 +72,41 @@ export interface PdfExtract {
 const PAGE_LIMIT = 40;
 const BYTE_LIMIT = 25 * 1024 * 1024;
 
-let workerReady = false;
+let workerSrc: Promise<string> | null = null;
+
+function readablePdfError(error: unknown): Error {
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : "";
+  if (name === "PasswordException" || /password/i.test(message)) return new Error("这个 PDF 有密码，去掉密码后再导入。");
+  if (name === "InvalidPDFException") return new Error("这个文件不像一份有效的 PDF。");
+  return new Error("这份 PDF 没能读出来。可以改用文本、CSV 或 JSON。");
+}
+
+/** The worker is an ES module. A host that serves .mjs as octet-stream will refuse to start it. */
+async function pdfWorkerSrc(): Promise<string> {
+  if (!workerSrc) {
+    workerSrc = fetch("/pdfjs/pdf.worker.min.mjs")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("missing worker");
+        const bytes = await response.arrayBuffer();
+        return URL.createObjectURL(new Blob([bytes], { type: "text/javascript" }));
+      })
+      .catch((error: unknown) => {
+        workerSrc = null;
+        throw error;
+      });
+  }
+  return workerSrc;
+}
 
 export async function extractPdfText(data: ArrayBuffer): Promise<PdfExtract> {
   if (data.byteLength > BYTE_LIMIT) {
     throw new Error("PDF 超过 25MB，请先拆开或导出成文本再导入。");
   }
   const pdfjs = await import("pdfjs-dist");
-  if (!workerReady) {
-    pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
-    workerReady = true;
-  }
+  pdfjs.GlobalWorkerOptions.workerSrc = await pdfWorkerSrc();
   const task = pdfjs.getDocument({
-    data: new Uint8Array(data),
+    data: new Uint8Array(data.slice(0)),
     cMapUrl: "/pdfjs/cmaps/",
     cMapPacked: true,
     standardFontDataUrl: "/pdfjs/standard_fonts/",
@@ -99,23 +121,27 @@ export async function extractPdfText(data: ArrayBuffer): Promise<PdfExtract> {
     if (doc.numPages > PAGE_LIMIT) warnings.push(`这份 PDF 有 ${doc.numPages} 页，只读取了前 ${PAGE_LIMIT} 页。`);
     const chunks: string[] = [];
     for (let pageNumber = 1; pageNumber <= pages; pageNumber += 1) {
-      const page = await doc.getPage(pageNumber);
-      const content = await page.getTextContent();
-      const items: PdfTextItem[] = [];
-      for (const item of content.items) {
-        if (!("str" in item) || !item.str) continue;
-        const height = Math.hypot(item.transform[2] ?? 0, item.transform[3] ?? 0) || item.height || 12;
-        items.push({
-          str: item.str,
-          x: item.transform[4] ?? 0,
-          y: item.transform[5] ?? 0,
-          width: item.width || 0,
-          height,
-          eol: item.hasEOL === true,
-        });
+      try {
+        const page = await doc.getPage(pageNumber);
+        const content = await page.getTextContent();
+        const items: PdfTextItem[] = [];
+        for (const item of content.items) {
+          if (!("str" in item) || !item.str) continue;
+          const height = Math.hypot(item.transform[2] ?? 0, item.transform[3] ?? 0) || item.height || 12;
+          items.push({
+            str: item.str,
+            x: item.transform[4] ?? 0,
+            y: item.transform[5] ?? 0,
+            width: item.width || 0,
+            height,
+            eol: item.hasEOL === true,
+          });
+        }
+        const text = layoutTextItems(items);
+        if (text) chunks.push(text);
+      } catch {
+        warnings.push(`第 ${pageNumber} 页没有读出文字。`);
       }
-      const text = layoutTextItems(items);
-      if (text) chunks.push(text);
     }
     const text = chunks.join("\n\n");
     const letters = text.replace(/\s/g, "").length;
@@ -124,11 +150,12 @@ export async function extractPdfText(data: ArrayBuffer): Promise<PdfExtract> {
     }
     return { text, pages: doc.numPages, warnings };
   } catch (error) {
-    const name = error instanceof Error ? error.name : "";
-    if (name === "PasswordException") throw new Error("这个 PDF 有密码，去掉密码后再导入。");
-    if (name === "InvalidPDFException") throw new Error("这个文件不像一份有效的 PDF。");
-    throw new Error("这份 PDF 没能读出来。可以改用文本、CSV 或 JSON。");
+    throw readablePdfError(error);
   } finally {
-    task.destroy();
+    try {
+      await task.destroy();
+    } catch {
+      /* The document is already unusable. */
+    }
   }
 }
