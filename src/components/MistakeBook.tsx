@@ -45,12 +45,27 @@ export function MistakeBook() {
     return list;
   }, [state, activeBank, reason, chapter, tag, type, sort, showMastered]);
 
-  if (!ready || !state || !activeBank) {
+  if (!ready || !state) {
     return (
       <div className="loading-copy">
         <p className="kicker">勘误</p>
         <h1>错题本</h1>
         <p className="deck">正在翻到错题。</p>
+      </div>
+    );
+  }
+
+  if (!activeBank) {
+    return (
+      <div className="loading-copy">
+        <p className="kicker">勘误</p>
+        <h1>错题本</h1>
+        <p className="deck">还没有题库。导入并做过题之后，错题会出现在这里。</p>
+        <div className="page-actions">
+          <Link className="btn" href="/import">
+            导入题库
+          </Link>
+        </div>
       </div>
     );
   }

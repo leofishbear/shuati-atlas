@@ -11,8 +11,6 @@ import {
   deleteQuestion,
   importQuestions,
   renameBank,
-  resetSampleBank,
-  restoreMissingSamples,
   setActiveBank,
   setMasteryThreshold,
   updateMistakeMeta,
@@ -29,8 +27,6 @@ interface AtlasActions {
   createBank: (name: string, id?: string) => void;
   renameBank: (bankId: string, name: string) => void;
   deleteBank: (bankId: string) => void;
-  restoreSamples: () => void;
-  resetSample: (bankId: string) => void;
   saveQuestion: (bankId: string, question: Question) => void;
   deleteQuestion: (bankId: string, questionId: string) => void;
   importQuestions: (bankId: string, questions: Question[]) => void;
@@ -75,7 +71,7 @@ export function AtlasProvider({ children }: { children: React.ReactNode }) {
         if (cancel) return;
         setState(createInitialState());
         setNow(Date.now());
-        setStorageError("这台浏览器暂时读不出已保存的题库，先摊开了示例题。");
+        setStorageError("这台浏览器暂时读不出已保存的题库。");
       });
     return () => {
       cancel = true;
@@ -117,8 +113,6 @@ export function AtlasProvider({ children }: { children: React.ReactNode }) {
       createBank: (name, id) => update((current) => createBank(current, name, Date.now(), id)),
       renameBank: (bankId, name) => update((current) => renameBank(current, bankId, name, Date.now())),
       deleteBank: (bankId) => update((current) => deleteBank(current, bankId)),
-      restoreSamples: () => update((current) => restoreMissingSamples(current, Date.now())),
-      resetSample: (bankId) => update((current) => resetSampleBank(current, bankId, Date.now())),
       saveQuestion: (bankId, question) => update((current) => upsertQuestion(current, bankId, question, Date.now())),
       deleteQuestion: (bankId, questionId) => update((current) => deleteQuestion(current, bankId, questionId, Date.now())),
       importQuestions: (bankId, questions) => update((current) => importQuestions(current, bankId, questions, Date.now())),

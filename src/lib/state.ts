@@ -1,4 +1,3 @@
-import { freshSampleBanks, SAMPLE_TEMPLATES, cloneQuestion } from "./sampleBanks";
 import { applyGrade, type GradeInput } from "./srs";
 import {
   emptyProgress,
@@ -14,15 +13,19 @@ import {
 } from "./types";
 
 export function createInitialState(now = Date.now()): AppState {
-  const banks = freshSampleBanks(now);
+  void now;
   return {
     version: STATE_VERSION,
     revision: 0,
-    banks,
+    banks: [],
     progress: {},
-    settings: { masteryThreshold: 2, activeBankId: banks[0]?.id ?? "" },
+    settings: { masteryThreshold: 2, activeBankId: "" },
     customReasonTags: [],
   };
+}
+
+function isBundledSample(bank: { id: string; sample?: boolean }): boolean {
+  return bank.sample === true || bank.id === "sample-public-health" || bank.id === "sample-general";
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -146,11 +149,14 @@ export function sanitizeState(raw: unknown): AppState | null {
       questions,
     });
   }
-  if (banks.length === 0) return null;
+  const ownBanks = banks.filter((bank) => !isBundledSample(bank));
+  const ownIds = new Set(ownBanks.map((bank) => bank.id));
   const progress: Record<string, QuestionProgress> = {};
   const rawProgress = asRecord(obj.progress);
   if (rawProgress) {
     for (const [key, value] of Object.entries(rawProgress)) {
+      const bankId = key.slice(0, key.indexOf(":"));
+      if (!ownIds.has(bankId)) continue;
       const record = sanitizeProgress(value);
       if (record) progress[key] = record;
     }
@@ -158,11 +164,11 @@ export function sanitizeState(raw: unknown): AppState | null {
   const settings = asRecord(obj.settings);
   const threshold = settings?.masteryThreshold === 3 ? 3 : 2;
   const requested = asString(settings?.activeBankId);
-  const activeBankId = banks.some((bank) => bank.id === requested) ? requested : banks[0]!.id;
+  const activeBankId = ownBanks.some((bank) => bank.id === requested) ? requested : (ownBanks[0]?.id ?? "");
   return {
     version: STATE_VERSION,
     revision: typeof obj.revision === "number" && Number.isFinite(obj.revision) ? obj.revision : 0,
-    banks,
+    banks: ownBanks,
     progress,
     settings: { masteryThreshold: threshold, activeBankId },
     customReasonTags: asStringList(obj.customReasonTags),
@@ -210,38 +216,6 @@ export function deleteBank(state: AppState, bankId: string): AppState {
   const activeBankId =
     state.settings.activeBankId === bankId ? (banks[0]?.id ?? "") : state.settings.activeBankId;
   return { ...state, banks, progress, settings: { ...state.settings, activeBankId } };
-}
-
-export function restoreMissingSamples(state: AppState, now: number): AppState {
-  const present = new Set(state.banks.map((bank) => bank.id));
-  const missing = freshSampleBanks(now).filter((bank) => !present.has(bank.id));
-  if (missing.length === 0) return state;
-  const banks = [...state.banks, ...missing];
-  const activeBankId = state.settings.activeBankId || missing[0]!.id;
-  return { ...state, banks, settings: { ...state.settings, activeBankId } };
-}
-
-export function resetSampleBank(state: AppState, bankId: string, now: number): AppState {
-  const template = SAMPLE_TEMPLATES.find((item) => item.id === bankId);
-  if (!template) return state;
-  const banks = state.banks.map((bank) =>
-    bank.id === bankId
-      ? {
-          ...bank,
-          name: template.name,
-          description: template.description,
-          sample: true,
-          questions: template.questions.map(cloneQuestion),
-          updatedAt: now,
-        }
-      : bank,
-  );
-  const keep = new Set(template.questions.map((question) => progressKey(bankId, question.id)));
-  const progress: Record<string, QuestionProgress> = {};
-  for (const [key, record] of Object.entries(state.progress)) {
-    if (!key.startsWith(`${bankId}:`) || keep.has(key)) progress[key] = record;
-  }
-  return { ...state, banks, progress };
 }
 
 export function upsertQuestion(state: AppState, bankId: string, question: Question, now: number): AppState {

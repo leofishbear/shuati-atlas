@@ -6,7 +6,9 @@
     "node": ">=22.6"
   },
   "scripts": {
+    "predev": "node scripts/copy-pdfjs.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/copy-pdfjs.mjs",
     "build": "tsx scripts/self-check.ts && next build",
     "build:pages": "STATIC_EXPORT=1 npm run build",
     "start": "next start",
@@ -15,6 +17,7 @@
   },
   "dependencies": {
     "next": "^15.5.6",
+    "pdfjs-dist": "^4.10.38",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },

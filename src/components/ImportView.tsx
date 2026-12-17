@@ -15,6 +15,7 @@ import {
   type ImportDraft,
 } from "@/lib/parse";
 import type { Question, QuestionType } from "@/lib/types";
+import { extractPdfText } from "@/lib/pdf";
 import { uid } from "@/lib/types";
 import { useAtlas } from "./AtlasProvider";
 
@@ -33,6 +34,7 @@ export function ImportView() {
   const [bankName, setBankName] = useState("");
   const [message, setMessage] = useState("");
   const [over, setOver] = useState(false);
+  const [reading, setReading] = useState(false);
 
   const counts = useMemo(() => {
     const tally = { single: 0, multiple: 0, blank: 0, included: 0 };
@@ -43,7 +45,7 @@ export function ImportView() {
     return tally;
   }, [drafts]);
 
-  if (!ready || !state || !activeBank) {
+  if (!ready || !state) {
     return (
       <div className="loading-copy">
         <p className="kicker">入库</p>
@@ -53,7 +55,7 @@ export function ImportView() {
     );
   }
 
-  function applyText(text: string, nextHint: Hint) {
+  function applyText(text: string, nextHint: Hint, source?: { label: string; warnings: string[] }) {
     const parsed = parseImport(text, nextHint);
     setMessage("");
     if (parsed.kind === "backup") {
@@ -65,17 +67,34 @@ export function ImportView() {
     }
     setBackupPayload(null);
     setDrafts(parsed.result.drafts);
-    setFileWarnings(parsed.result.fileWarnings);
-    setFormatLabel(parsed.result.format === "json" ? "JSON" : parsed.result.format === "csv" ? "CSV / TSV" : "纯文本");
+    setFileWarnings([...(source?.warnings ?? []), ...parsed.result.fileWarnings]);
+    setFormatLabel(source?.label ?? (parsed.result.format === "json" ? "JSON" : parsed.result.format === "csv" ? "CSV / TSV" : "纯文本"));
     if (parsed.result.bankName) setBankName(parsed.result.bankName);
   }
 
-  function readFile(file: File) {
+  async function readFile(file: File) {
+    const name = file.name.toLowerCase();
+    if (name.endsWith(".pdf") || file.type === "application/pdf") {
+      setReading(true);
+      setMessage("");
+      try {
+        const extracted = await extractPdfText(await file.arrayBuffer());
+        setRaw(extracted.text);
+        setHint("text");
+        applyText(extracted.text, "text", { label: "PDF", warnings: extracted.warnings });
+      } catch (error) {
+        setDrafts(null);
+        setBackupPayload(null);
+        setMessage(error instanceof Error ? error.message : "这份 PDF 没能读出来。");
+      } finally {
+        setReading(false);
+      }
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
       setRaw(text);
-      const name = file.name.toLowerCase();
       const nextHint: Hint = name.endsWith(".json") ? "json" : name.endsWith(".csv") || name.endsWith(".tsv") ? "csv" : name.endsWith(".md") || name.endsWith(".txt") ? "text" : hint;
       setHint(nextHint === hint ? hint : nextHint);
       applyText(text, nextHint);
@@ -105,7 +124,7 @@ export function ImportView() {
       setMessage(blocked.slice(0, 4).join(" "));
       return;
     }
-    if (bankMode === "append") actions.importQuestions(activeBank!.id, questions);
+    if (bankMode === "append" && activeBank) actions.importQuestions(activeBank.id, questions);
     else actions.importNewBank(bankName.trim() || "导入的题库", questions);
     router.push("/");
   }
@@ -115,7 +134,7 @@ export function ImportView() {
       <header className="page-head">
         <p className="kicker">入库</p>
         <h1>导入题库</h1>
-        <p className="deck">JSON、CSV、TSV，或试卷上常见的纯文本都能先预览再入库。整库备份会连错题、笔记和复习进度一起带走。</p>
+        <p className="deck">JSON、CSV、TSV、纯文本，以及可选中文字的 PDF，都能先预览再入库。整库备份会连错题、笔记和复习进度一起带走。</p>
       </header>
 
       <section className="panel">
@@ -156,7 +175,7 @@ export function ImportView() {
           </div>
           <div>
             <h3>纯文本</h3>
-            <p>题号支持 1. 、1、和（1）。选项支持 A. 、A、和 A 空格。答案写成「答案：B」或「答案：A,C」。多空用分号：答案：词1；词2。解析、章节、考点各占一行。</p>
+            <p>题号支持 1. 、1、和（1）。选项支持 A. 、A、和 A 空格。答案写成「答案：B」或「答案：A,C」。PDF 会先抽出文字，再按这个格式认题。扫描件如果不能选中文字，就读不出来。</p>
           </div>
         </div>
         <details>
@@ -179,15 +198,17 @@ export function ImportView() {
           if (file) readFile(file);
         }}
       >
-        <p>把 .json、.csv、.tsv、.txt 或 .md 拖到这里</p>
+        <p>{reading ? "正在读取 PDF…" : "选择 .json、.csv、.tsv、.txt、.md 或 .pdf。电脑上也可以把文件拖到这里。"}</p>
         <label className="btn-ghost btn-small">
           选择文件
           <input
             type="file"
-            accept=".json,.csv,.tsv,.txt,.md,text/plain,application/json"
+            accept=".json,.csv,.tsv,.txt,.md,.pdf,text/plain,application/json,application/pdf"
+            disabled={reading}
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) readFile(file);
+              event.target.value = "";
+              if (file) void readFile(file);
             }}
           />
         </label>
@@ -331,12 +352,14 @@ export function ImportView() {
           <div className="panel">
             <h2>保存到</h2>
             <div className="seg" role="group" aria-label="导入目标">
-              <button type="button" aria-pressed={bankMode === "new"} onClick={() => setBankMode("new")}>
+              <button type="button" aria-pressed={bankMode === "new" || !activeBank} onClick={() => setBankMode("new")}>
                 新建题库
               </button>
-              <button type="button" aria-pressed={bankMode === "append"} onClick={() => setBankMode("append")}>
-                追加到「{activeBank.name}」
-              </button>
+              {activeBank ? (
+                <button type="button" aria-pressed={bankMode === "append"} onClick={() => setBankMode("append")}>
+                  追加到「{activeBank.name}」
+                </button>
+              ) : null}
             </div>
             {bankMode === "new" ? (
               <label className="field">

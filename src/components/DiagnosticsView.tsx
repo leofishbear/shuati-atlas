@@ -7,12 +7,27 @@ import { useAtlas } from "./AtlasProvider";
 
 export function DiagnosticsView() {
   const { ready, state, activeBank, now } = useAtlas();
-  if (!ready || !state || !activeBank) {
+  if (!ready || !state) {
     return (
       <div className="loading-copy">
         <p className="kicker">诊断</p>
         <h1>薄弱诊断</h1>
         <p className="deck">正在汇总这一册的错处。</p>
+      </div>
+    );
+  }
+
+  if (!activeBank) {
+    return (
+      <div className="loading-copy">
+        <p className="kicker">诊断</p>
+        <h1>薄弱诊断</h1>
+        <p className="deck">还没有题库。导入并做过题之后，这里会汇总正确率和薄弱处。</p>
+        <div className="page-actions">
+          <Link className="btn" href="/import">
+            导入题库
+          </Link>
+        </div>
       </div>
     );
   }

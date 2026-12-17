@@ -65,12 +65,46 @@ export function HomeCatalog() {
       });
   }, [activeBank, state, query, typeFilter, statusFilter, chapter, tag, now]);
 
-  if (!ready || !state || !activeBank || !stats) {
+  if (!ready || !state) {
     return (
       <div className="loading-copy">
         <h1>刷题图鉴</h1>
         <p className="deck">正在加载题库…</p>
       </div>
+    );
+  }
+
+  if (!activeBank || !stats) {
+    return (
+      <>
+        <header className="focus-hero">
+          <div className="focus-hero-copy">
+            <h1>刷题图鉴</h1>
+            <p className="deck">还没有题目。导入你自己的题库之后，就可以检索、刷题，并把错题留下来复习。</p>
+          </div>
+          <div className="focus-actions">
+            <Link className="btn" href="/import">
+              导入题库
+            </Link>
+          </div>
+        </header>
+        <form
+          className="panel inline-add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            actions.createBank(newBank);
+            setNewBank("");
+          }}
+        >
+          <label>
+            <span>或先建一个空题库，再逐题添加</span>
+            <input value={newBank} onChange={(event) => setNewBank(event.target.value)} placeholder="例如：内科基础" />
+          </label>
+          <button type="submit" className="btn">
+            建立
+          </button>
+        </form>
+      </>
     );
   }
 
@@ -160,14 +194,6 @@ export function HomeCatalog() {
               </button>
             </form>
             <div className="admin-actions">
-              <button type="button" className="btn-ghost btn-small" onClick={() => actions.restoreSamples()}>
-                恢复缺失示例
-              </button>
-              {activeBank.sample ? (
-                <button type="button" className="btn-ghost btn-small" onClick={() => actions.resetSample(activeBank.id)}>
-                  重置示例内容
-                </button>
-              ) : null}
               {confirmBank ? (
                 <>
                   <span className="confirm-copy">删除「{activeBank.name}」？</span>
@@ -326,7 +352,7 @@ export function HomeCatalog() {
 
       {rows.length === 0 ? (
         <p className="empty">
-          {activeBank.questions.length === 0 ? "当前题库还是空的，可以点击「+ 加一题」或前往导入页添加。" : "没有匹配的题目，试试清空搜索或重置筛选。"}
+          {activeBank.questions.length === 0 ? "这个题库还是空的。可以导入题目，或点「+ 加一题」。" : "没有匹配的题目，试试清空搜索或重置筛选。"}
         </p>
       ) : (
         <ol className="ledger">

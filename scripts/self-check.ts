@@ -1,35 +1,41 @@
 import assert from "node:assert/strict";
 import { diffChars } from "../src/lib/diff";
-import { gradeBlanks, gradeChoice, normalizeAnswer, splitSynonyms } from "../src/lib/grade";
+import { gradeBlanks, normalizeAnswer, splitSynonyms } from "../src/lib/grade";
+import { layoutTextItems, prepareExamText } from "../src/lib/pdf";
 import { CSV_TEMPLATE, JSON_TEMPLATE, TEXT_GUIDE, materialize, parseImport } from "../src/lib/parse";
-import { freshSampleBanks } from "../src/lib/sampleBanks";
 import { applyGrade } from "../src/lib/srs";
 import { buildDrill, masteryStatus } from "../src/lib/stats";
-import { commitReview, createInitialState, setMasteryThreshold } from "../src/lib/state";
+import { commitReview, createBank, createInitialState, sanitizeState, setMasteryThreshold, upsertQuestion } from "../src/lib/state";
 import { chooseSnapshot } from "../src/lib/storage";
-import { DAY_MS, progressKey } from "../src/lib/types";
+import { DAY_MS, progressKey, type Question } from "../src/lib/types";
 
-const banks = freshSampleBanks(0);
-assert.equal(banks.length, 2);
-assert.ok(banks.every((bank) => bank.name.includes("示例题库")));
-const total = banks.reduce((sum, bank) => sum + bank.questions.length, 0);
-assert.ok(total >= 20 && total <= 32, `expected about 30 questions, got ${total}`);
-for (const bank of banks) {
-  for (const question of bank.questions) {
-    assert.ok(question.stem.length > 0, question.id);
-    if (question.type === "blank") {
-      assert.ok((question.accepts?.length ?? 0) > 0, question.id);
-      const graded = gradeBlanks(
-        question.accepts!.map((list) => list[0] ?? ""),
-        question.accepts!,
-      );
-      assert.equal(graded.correct, true, question.id);
-    } else {
-      assert.ok(question.options.length >= 2, question.id);
-      assert.equal(gradeChoice(question.answer, question.answer), true);
-    }
-  }
-}
+assert.equal(createInitialState(0).banks.length, 0);
+const stripped = sanitizeState({
+  banks: [
+    {
+      id: "sample-public-health",
+      name: "预防医学与公共卫生基础示例题库",
+      sample: true,
+      questions: [{ id: "q", type: "single", stem: "示例", options: ["甲", "乙"], answer: ["A"] }],
+    },
+    {
+      id: "mine",
+      name: "我的题库",
+      sample: false,
+      questions: [{ id: "q2", type: "single", stem: "自建", options: ["甲", "乙"], answer: ["A"] }],
+    },
+  ],
+  progress: {
+    "sample-public-health:q": { attempts: 1, history: [] },
+    "mine:q2": { attempts: 2, history: [] },
+  },
+  settings: { activeBankId: "sample-public-health", masteryThreshold: 2 },
+});
+assert.equal(stripped?.banks.length, 1);
+assert.equal(stripped?.banks[0]?.id, "mine");
+assert.equal(stripped?.settings.activeBankId, "mine");
+assert.equal(stripped?.progress["sample-public-health:q"], undefined);
+assert.equal(stripped?.progress["mine:q2"]?.attempts, 2);
 
 assert.equal(normalizeAnswer("  Ａ　"), "a");
 assert.equal(normalizeAnswer("西。"), "西");
@@ -40,10 +46,28 @@ assert.deepEqual(splitSynonyms("增加/上升"), ["增加", "上升"]);
 assert.deepEqual(splitSynonyms("1/2"), ["1/2"]);
 assert.deepEqual(splitSynonyms("零|0"), ["零", "0"]);
 
-const youden = banks[0]!.questions.find((question) => question.id === "ph-youden")!;
-assert.equal(gradeBlanks(["加", "减"], youden.accepts!).correct, true);
-assert.equal(gradeBlanks(["＋", "－"], youden.accepts!).correct, true);
-assert.equal(gradeBlanks(["加", "乘"], youden.accepts!).correct, false);
+assert.equal(gradeBlanks(["加", "减"], [["加", "＋"], ["减", "－"]]).correct, true);
+assert.equal(gradeBlanks(["＋", "－"], [["加", "＋"], ["减", "－"]]).correct, true);
+assert.equal(gradeBlanks(["加", "乘"], [["加", "＋"], ["减", "－"]]).correct, false);
+
+const laidOut = layoutTextItems([
+  { str: "1.", x: 40, y: 700, width: 16, height: 12, eol: false },
+  { str: "发病率的分子是？", x: 60, y: 700, width: 140, height: 12, eol: false },
+  { str: "A.", x: 40, y: 676, width: 16, height: 12, eol: false },
+  { str: "新发", x: 60, y: 676, width: 28, height: 12, eol: false },
+  { str: "B.", x: 180, y: 676, width: 16, height: 12, eol: false },
+  { str: "旧病", x: 200, y: 676, width: 28, height: 12, eol: false },
+  { str: "答案：A", x: 40, y: 640, width: 64, height: 12, eol: false },
+]);
+const fromPdf = parseImport(laidOut, "text");
+assert.equal(fromPdf.kind, "questions");
+if (fromPdf.kind === "questions") {
+  assert.equal(fromPdf.result.drafts.length, 1);
+  assert.equal(fromPdf.result.drafts[0]?.type, "single");
+  assert.equal(fromPdf.result.drafts[0]?.options[0], "新发");
+  assert.equal(fromPdf.result.drafts[0]?.answerText, "A");
+}
+assert.ok(prepareExamText("1. 题干 A. 甲 B. 乙").includes("\nA."));
 
 const diff = diffChars("职业活", "职业活动");
 assert.ok(diff.stdSegs.some((seg) => seg.type === "missing" && seg.text.includes("动")));
@@ -124,8 +148,19 @@ const backup = parseImport(
 assert.equal(backup.kind, "backup");
 
 let state = createInitialState(now);
+state = createBank(state, "自测", now, "bank-test");
+const question: Question = {
+  id: "q1",
+  type: "single",
+  stem: "发病率的分子是？",
+  options: ["新发", "旧病", "死亡", "人口"],
+  answer: ["A"],
+  explanation: "",
+  chapter: "流行病学",
+  tags: ["发病率"],
+};
+state = upsertQuestion(state, "bank-test", question, now);
 const bank = state.banks[0]!;
-const question = bank.questions[0]!;
 state = commitReview(state, {
   bankId: bank.id,
   questionId: question.id,
@@ -159,4 +194,4 @@ assert.equal(chooseSnapshot(older, newer)?.revision, 2);
 assert.equal(chooseSnapshot(newer, older)?.customReasonTags[0], "审题粗心");
 assert.equal(chooseSnapshot(null, older)?.revision, 1);
 
-console.log(`self-check ok · ${total} sample questions`);
+console.log("self-check ok");

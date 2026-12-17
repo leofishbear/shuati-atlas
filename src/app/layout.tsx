@@ -19,6 +19,7 @@ export const viewport: Viewport = {
   themeColor: "#f9f9fa",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 const themeInit = `(function(){try{var t=localStorage.getItem(${JSON.stringify(THEME_KEY)});if(t==='dark'){document.documentElement.dataset.theme='dark';}}catch(e){}})();`;

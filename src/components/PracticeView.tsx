@@ -143,12 +143,27 @@ export function PracticeView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, signature, autostart, autoMode, autoQid]);
 
-  if (!ready || !state || !activeBank) {
+  if (!ready || !state) {
     return (
       <div className="loading-copy">
         <p className="kicker">练习</p>
         <h1>刷题</h1>
         <p className="deck">正在准备试卷。</p>
+      </div>
+    );
+  }
+
+  if (!activeBank) {
+    return (
+      <div className="loading-copy">
+        <p className="kicker">练习</p>
+        <h1>刷题</h1>
+        <p className="deck">还没有题库。先导入你自己的题目，再开始刷。</p>
+        <div className="page-actions">
+          <Link className="btn" href="/import">
+            导入题库
+          </Link>
+        </div>
       </div>
     );
   }
@@ -197,6 +212,15 @@ export function PracticeView() {
           }}
           onExit={() => setSession(null)}
         />
+      ) : null}
+
+      {!session && questions.length === 0 ? (
+        <p className="callout">
+          这个题库还是空的。
+          <Link className="text-link" href="/import">
+            去导入
+          </Link>
+        </p>
       ) : null}
 
       {!session ? (
