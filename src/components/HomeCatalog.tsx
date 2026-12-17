@@ -19,6 +19,8 @@ export function HomeCatalog() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [chapter, setChapter] = useState("");
   const [tag, setTag] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const [showAdmin, setShowAdmin] = useState(false);
   const [editor, setEditor] = useState<Question | null | "new" | null>(null);
   const [newBank, setNewBank] = useState("");
   const [rename, setRename] = useState("");
@@ -66,222 +68,266 @@ export function HomeCatalog() {
   if (!ready || !state || !activeBank || !stats) {
     return (
       <div className="loading-copy">
-        <p className="kicker">目录</p>
         <h1>刷题图鉴</h1>
-        <p className="deck">正在摊开这一册题库。</p>
+        <p className="deck">正在加载题库…</p>
       </div>
     );
   }
 
   const counts = countStatuses(activeBank.questions, activeBank.id, state.progress, now);
   const editing = editor === "new" ? null : editor;
+  const activeFilterCount =
+    (typeFilter !== "all" ? 1 : 0) +
+    (statusFilter !== "all" ? 1 : 0) +
+    (chapter ? 1 : 0) +
+    (tag ? 1 : 0);
+
+  function clearFilters() {
+    setTypeFilter("all");
+    setStatusFilter("all");
+    setChapter("");
+    setTag("");
+  }
 
   return (
     <>
-      <header className="page-head">
-        <p className="kicker">题库目录</p>
-        <h1>刷题图鉴</h1>
-        <p className="deck">
-          把选择题和填空题收成一册可以检索的图鉴。错一次就记入勘误，到期再推回来；同义答案、全角半角和多写的字，都会摊开对照。
-        </p>
-      </header>
       {storageError ? <p className="callout">{storageError}</p> : null}
 
-      <section className="bank-grid" aria-label="题库">
-        {state.banks.map((bank) => {
-          const bankFigures = bankStats(bank, state.progress, now);
-          const active = bank.id === activeBank.id;
-          return (
-            <button
-              key={bank.id}
-              type="button"
-              className={active ? "bank-card is-active" : "bank-card"}
-              aria-pressed={active}
-              onClick={() => actions.setActiveBank(bank.id)}
-            >
-              {bank.sample ? <span className="sample-flag">示例题库</span> : <span className="sample-flag quiet">自建</span>}
-              <strong>{bank.name}</strong>
-              <span className="bank-figures num">
-                {bankFigures.total} 题 · 已练 {bankFigures.practiced} · 正确率 {formatPercent(bankFigures.accuracy)} · 错题{" "}
-                {bankFigures.activeMistakes} · 待复习 {bankFigures.due}
-              </span>
-            </button>
-          );
-        })}
-      </section>
-
-      <details className="panel bank-admin">
-        <summary>管理题库</summary>
-        <div className="admin-grid">
-          <form
-            className="inline-add"
-            onSubmit={(event) => {
-              event.preventDefault();
-              actions.createBank(newBank);
-              setNewBank("");
-            }}
-          >
-            <label>
-              <span>新题库</span>
-              <input value={newBank} onChange={(event) => setNewBank(event.target.value)} placeholder="例如：内科基础" />
-            </label>
-            <button type="submit" className="btn-small btn">
-              建立
-            </button>
-          </form>
-          <form
-            className="inline-add"
-            onSubmit={(event) => {
-              event.preventDefault();
-              actions.renameBank(activeBank.id, rename || activeBank.name);
-              setRename("");
-            }}
-          >
-            <label>
-              <span>重命名当前题库</span>
-              <input value={rename} onChange={(event) => setRename(event.target.value)} placeholder={activeBank.name} />
-            </label>
-            <button type="submit" className="btn-ghost btn-small">
-              改名
-            </button>
-          </form>
-          <div className="admin-actions">
-            <button type="button" className="btn-ghost btn-small" onClick={() => actions.restoreSamples()}>
-              恢复缺失的示例题库
-            </button>
-            {activeBank.sample ? (
-              <button type="button" className="btn-ghost btn-small" onClick={() => actions.resetSample(activeBank.id)}>
-                把示例题恢复成初始内容
+      <div className="bank-bar" role="region" aria-label="题库切换">
+        <div className="bank-tabs">
+          {state.banks.map((bank) => {
+            const active = bank.id === activeBank.id;
+            return (
+              <button
+                key={bank.id}
+                type="button"
+                className={active ? "bank-tab is-active" : "bank-tab"}
+                aria-pressed={active}
+                onClick={() => {
+                  actions.setActiveBank(bank.id);
+                  setConfirmBank(false);
+                }}
+              >
+                <span>{bank.name}</span>
+                <small className="num">{bank.questions.length}</small>
               </button>
-            ) : null}
-            {confirmBank ? (
-              <>
-                <span>删除「{activeBank.name}」和它的进度？</span>
-                <button type="button" className="btn-small btn-danger" onClick={() => { actions.deleteBank(activeBank.id); setConfirmBank(false); }}>
-                  确认删除
-                </button>
-                <button type="button" className="btn-ghost btn-small" onClick={() => setConfirmBank(false)}>
-                  取消
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn-small btn-danger" onClick={() => setConfirmBank(true)}>
-                删除当前题库
-              </button>
-            )}
-          </div>
+            );
+          })}
         </div>
-      </details>
-
-      <section className="stat-grid" aria-label="当前题库">
-        <Stat label="总题" value={String(stats.total)} />
-        <Stat label="已练" value={String(stats.practiced)} />
-        <Stat label="正确率" value={formatPercent(stats.accuracy)} tone={stats.accuracy !== null && stats.accuracy >= 0.8 ? "ok" : undefined} />
-        <Stat label="活跃错题" value={String(stats.activeMistakes)} tone={stats.activeMistakes > 0 ? "bad" : undefined} />
-        <Stat label="待复习" value={String(stats.due)} tone={stats.due > 0 ? "due" : undefined} />
-      </section>
-
-      <div className="page-actions">
-        <Link className="btn" href="/practice?mode=sequential&autostart=1">
-          顺序刷题
-        </Link>
-        <Link className="btn-ghost" href="/practice?mode=random&autostart=1">
-          随机刷题
-        </Link>
-        <Link className="btn-ghost" href="/practice?mode=drill&autostart=1">
-          今日纠错卷
-        </Link>
-        <Link className="btn-ghost" href="/practice?mode=mistakes&autostart=1">
-          错题重刷
-        </Link>
-        <button type="button" className="btn-ghost" onClick={() => setEditor("new")}>
-          手工加一题
+        <button
+          type="button"
+          className="text-button subtle-action"
+          aria-expanded={showAdmin}
+          onClick={() => setShowAdmin((value) => !value)}
+        >
+          {showAdmin ? "收起管理" : "管理题库"}
         </button>
-        <Link className="text-link" href="/import">
-          导入或备份
-        </Link>
       </div>
 
-      <div className="search">
-        <div className="search-field">
-          <label htmlFor="catalog-search">检索题干、答案、解析、章节或考点</label>
+      {showAdmin ? (
+        <section className="panel bank-admin" aria-label="管理题库">
+          <div className="admin-grid">
+            <form
+              className="inline-add"
+              onSubmit={(event) => {
+                event.preventDefault();
+                actions.createBank(newBank);
+                setNewBank("");
+              }}
+            >
+              <label>
+                <span>新建题库</span>
+                <input value={newBank} onChange={(event) => setNewBank(event.target.value)} placeholder="例如：内科基础" />
+              </label>
+              <button type="submit" className="btn-small btn">
+                建立
+              </button>
+            </form>
+            <form
+              className="inline-add"
+              onSubmit={(event) => {
+                event.preventDefault();
+                actions.renameBank(activeBank.id, rename || activeBank.name);
+                setRename("");
+              }}
+            >
+              <label>
+                <span>重命名当前题库</span>
+                <input value={rename} onChange={(event) => setRename(event.target.value)} placeholder={activeBank.name} />
+              </label>
+              <button type="submit" className="btn-ghost btn-small">
+                改名
+              </button>
+            </form>
+            <div className="admin-actions">
+              <button type="button" className="btn-ghost btn-small" onClick={() => actions.restoreSamples()}>
+                恢复缺失示例
+              </button>
+              {activeBank.sample ? (
+                <button type="button" className="btn-ghost btn-small" onClick={() => actions.resetSample(activeBank.id)}>
+                  重置示例内容
+                </button>
+              ) : null}
+              {confirmBank ? (
+                <>
+                  <span className="confirm-copy">删除「{activeBank.name}」？</span>
+                  <button
+                    type="button"
+                    className="btn-small btn-danger"
+                    onClick={() => {
+                      actions.deleteBank(activeBank.id);
+                      setConfirmBank(false);
+                    }}
+                  >
+                    确认删除
+                  </button>
+                  <button type="button" className="btn-ghost btn-small" onClick={() => setConfirmBank(false)}>
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn-small btn-danger" onClick={() => setConfirmBank(true)}>
+                  删除当前题库
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      <header className="focus-hero">
+        <div className="focus-hero-copy">
+          <h1>{activeBank.name}</h1>
+          <p className="inline-metrics num">
+            <span>{stats.total} 题</span>
+            <span>已练 {stats.practiced}</span>
+            <span>正确率 {formatPercent(stats.accuracy)}</span>
+            {stats.activeMistakes > 0 ? <span className="metric-bad">错题 {stats.activeMistakes}</span> : <span>错题 0</span>}
+            {stats.due > 0 ? <span className="metric-due">待复习 {stats.due}</span> : <span>待复习 0</span>}
+          </p>
+        </div>
+
+        <div className="focus-actions">
+          <Link className="btn" href="/practice?mode=sequential&autostart=1">
+            顺序刷题
+          </Link>
+          <Link className="btn-ghost" href="/practice?mode=random&autostart=1">
+            随机刷题
+          </Link>
+          <Link className="btn-ghost" href="/practice?mode=drill&autostart=1">
+            今日纠错卷
+          </Link>
+          {stats.activeMistakes > 0 ? (
+            <Link className="btn-ghost" href="/practice?mode=mistakes&autostart=1">
+              错题重刷
+            </Link>
+          ) : null}
+          <button type="button" className="btn-ghost" onClick={() => setEditor("new")}>
+            + 加一题
+          </button>
+        </div>
+      </header>
+
+      <div className="toolbar">
+        <div className="search-box">
+          <svg className="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
           <input
             id="catalog-search"
+            aria-label="检索题干、答案、解析、章节或考点"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="例如：灵敏度、鸦片战争、约登"
+            placeholder="搜索题干、考点或章节…"
           />
+          {query ? (
+            <button type="button" className="icon-clear" onClick={() => setQuery("")} aria-label="清空搜索">
+              清空
+            </button>
+          ) : null}
         </div>
-        {query ? (
-          <button type="button" className="btn-ghost" onClick={() => setQuery("")}>
-            清空
+
+        <button
+          type="button"
+          className={showFilters || activeFilterCount > 0 ? "btn-ghost btn-small is-toggled" : "btn-ghost btn-small"}
+          aria-expanded={showFilters}
+          onClick={() => setShowFilters((value) => !value)}
+        >
+          筛选{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+        </button>
+
+        {activeFilterCount > 0 ? (
+          <button type="button" className="text-button subtle-action" onClick={clearFilters}>
+            重置
           </button>
         ) : null}
-      </div>
 
-      <div className="facets">
-        <FilterRow label="题型">
-          <FilterChip pressed={typeFilter === "all"} onClick={() => setTypeFilter("all")}>
-            全部
-          </FilterChip>
-          {(["single", "multiple", "blank"] as const).map((type) => (
-            <FilterChip key={type} pressed={typeFilter === type} onClick={() => setTypeFilter(type)}>
-              {TYPE_LABEL[type]}
-            </FilterChip>
-          ))}
-        </FilterRow>
-        <FilterRow label="状态">
-          <FilterChip pressed={statusFilter === "all"} onClick={() => setStatusFilter("all")}>
-            全部
-          </FilterChip>
-          <FilterChip pressed={statusFilter === "new"} onClick={() => setStatusFilter("new")}>
-            未刷 <span className="chip-count">{counts.new}</span>
-          </FilterChip>
-          <FilterChip pressed={statusFilter === "wrong"} onClick={() => setStatusFilter("wrong")}>
-            错题 <span className="chip-count">{counts.wrong}</span>
-          </FilterChip>
-          <FilterChip pressed={statusFilter === "due"} onClick={() => setStatusFilter("due")}>
-            待复习 <span className="chip-count">{counts.due}</span>
-          </FilterChip>
-          <FilterChip pressed={statusFilter === "mastered"} onClick={() => setStatusFilter("mastered")}>
-            已掌握 <span className="chip-count">{counts.mastered}</span>
-          </FilterChip>
-        </FilterRow>
-        {chapters.length > 0 ? (
-          <FilterRow label="章节">
-            <FilterChip pressed={chapter === ""} onClick={() => setChapter("")}>
-              全部
-            </FilterChip>
-            {chapters.map((item) => (
-              <FilterChip key={item} pressed={chapter === item} onClick={() => setChapter(item)}>
-                {item}
-              </FilterChip>
-            ))}
-          </FilterRow>
-        ) : null}
-        {tags.length > 0 ? (
-          <FilterRow label="考点">
-            <FilterChip pressed={tag === ""} onClick={() => setTag("")}>
-              全部
-            </FilterChip>
-            {tags.map((item) => (
-              <FilterChip key={item} pressed={tag === item} onClick={() => setTag(item)}>
-                {item}
-              </FilterChip>
-            ))}
-          </FilterRow>
-        ) : null}
-      </div>
-
-      <div className="result-head">
-        <strong>{activeBank.name}</strong>
-        <span>
-          显示 {rows.length} / {activeBank.questions.length}
+        <span className="toolbar-count num">
+          {rows.length} / {activeBank.questions.length}
         </span>
       </div>
 
+      {showFilters ? (
+        <div className="facets panel">
+          <FilterRow label="题型">
+            <FilterChip pressed={typeFilter === "all"} onClick={() => setTypeFilter("all")}>
+              全部
+            </FilterChip>
+            {(["single", "multiple", "blank"] as const).map((type) => (
+              <FilterChip key={type} pressed={typeFilter === type} onClick={() => setTypeFilter(type)}>
+                {TYPE_LABEL[type]}
+              </FilterChip>
+            ))}
+          </FilterRow>
+          <FilterRow label="状态">
+            <FilterChip pressed={statusFilter === "all"} onClick={() => setStatusFilter("all")}>
+              全部
+            </FilterChip>
+            <FilterChip pressed={statusFilter === "new"} onClick={() => setStatusFilter("new")}>
+              未刷 <span className="chip-count">{counts.new}</span>
+            </FilterChip>
+            <FilterChip pressed={statusFilter === "wrong"} onClick={() => setStatusFilter("wrong")}>
+              错题 <span className="chip-count">{counts.wrong}</span>
+            </FilterChip>
+            <FilterChip pressed={statusFilter === "due"} onClick={() => setStatusFilter("due")}>
+              待复习 <span className="chip-count">{counts.due}</span>
+            </FilterChip>
+            <FilterChip pressed={statusFilter === "mastered"} onClick={() => setStatusFilter("mastered")}>
+              已掌握 <span className="chip-count">{counts.mastered}</span>
+            </FilterChip>
+          </FilterRow>
+          {chapters.length > 0 ? (
+            <FilterRow label="章节">
+              <FilterChip pressed={chapter === ""} onClick={() => setChapter("")}>
+                全部
+              </FilterChip>
+              {chapters.map((item) => (
+                <FilterChip key={item} pressed={chapter === item} onClick={() => setChapter(item)}>
+                  {item}
+                </FilterChip>
+              ))}
+            </FilterRow>
+          ) : null}
+          {tags.length > 0 ? (
+            <FilterRow label="考点">
+              <FilterChip pressed={tag === ""} onClick={() => setTag("")}>
+                全部
+              </FilterChip>
+              {tags.map((item) => (
+                <FilterChip key={item} pressed={tag === item} onClick={() => setTag(item)}>
+                  {item}
+                </FilterChip>
+              ))}
+            </FilterRow>
+          ) : null}
+        </div>
+      ) : null}
+
       {rows.length === 0 ? (
-        <p className="empty">{activeBank.questions.length === 0 ? "这册还没有题。可以手工加一题，或从导入页贴进来。" : "没有对上的题目。清空检索或筛选再看。"}</p>
+        <p className="empty">
+          {activeBank.questions.length === 0 ? "当前题库还是空的，可以点击「+ 加一题」或前往导入页添加。" : "没有匹配的题目，试试清空搜索或重置筛选。"}
+        </p>
       ) : (
         <ol className="ledger">
           {rows.map(({ question, index }) => {
@@ -314,7 +360,7 @@ export function HomeCatalog() {
                         setConfirmDelete(null);
                       }}
                     >
-                      确认删除
+                      确认
                     </button>
                   ) : (
                     <button type="button" onClick={() => setConfirmDelete(question.id)}>
@@ -329,7 +375,7 @@ export function HomeCatalog() {
       )}
 
       {activeBank.questions.some((question) => question.type !== "blank" && question.options.length > 0) ? (
-        <p className="footnote">选项在刷题时按 {letterOf(0)}–{letterOf(3)} 展开。目录只列题干，避免先看见答案。</p>
+        <p className="footnote">选项在刷题时按 {letterOf(0)}–{letterOf(3)} 展开，目录页隐藏选项以防剧透。</p>
       ) : null}
 
       {editor !== null ? (
@@ -343,15 +389,6 @@ export function HomeCatalog() {
         />
       ) : null}
     </>
-  );
-}
-
-function Stat({ label, value, tone }: { label: string; value: string; tone?: "ok" | "bad" | "due" }) {
-  return (
-    <div className={tone ? `stat tone-${tone}` : "stat"}>
-      <span>{label}</span>
-      <b className="num">{value}</b>
-    </div>
   );
 }
 
