@@ -2,7 +2,7 @@ import { parseChoiceLetters, splitBlankParts, splitSynonyms } from "./grade";
 import type { Question, QuestionType } from "./types";
 import { uid } from "./types";
 
-const BLANK_SRC = "_{2,}|（\\s*）|\\(\\s*\\)|【\\s*】|\\[\\s*\\]";
+const BLANK_SRC = "_{2,}|＿{2,}|（\\s*）|【\\s*】|—{2,}|―{2,}|–{2,}|－{2,}";
 
 export function countBlanks(stem: string): number {
   return stem.match(new RegExp(BLANK_SRC, "g"))?.length ?? 0;
@@ -131,7 +131,7 @@ export function materialize(draft: Pick<ImportDraft, "type" | "stem" | "options"
     if (blankCount > 1 && parts.length !== blankCount) {
       warnings.push(`题干有 ${blankCount} 处空，答案分成了 ${parts.length} 段。多空请用中文分号「；」隔开`);
     }
-    if (blankCount === 0) warnings.push("题干里没有 ____、（ ）或【】，入库后会按答案段数显示空");
+    if (blankCount === 0) warnings.push("题干里没有 ____、—— 或（ ），入库后会按答案段数显示空");
     const slots = Math.max(blankCount, parts.length, 1);
     const accepts = Array.from({ length: slots }, (_, index) => splitSynonyms(parts[index] ?? ""));
     if (accepts.some((list) => list.length === 0)) warnings.push("有的空没有写上答案");
@@ -474,8 +474,22 @@ function matchQuestionStart(line: string): { number: number; rest: string; follo
   return { number: Number(numbered[1]), rest, followsDecimal };
 }
 
+function promoteFillIn(draft: ImportDraft): ImportDraft {
+  if (draft.type !== "single" || draft.options.length < 2) return draft;
+  if (!/_{2,}|＿{2,}|—{2,}|―{2,}|–{2,}|－{2,}/.test(draft.stem)) return draft;
+  const letters = parseChoiceLetters(draft.answerText, draft.options.length);
+  if (!letters || letters.length !== 1) return draft;
+  const option = draft.options[letters[0]!.charCodeAt(0) - 65]?.trim() ?? "";
+  if (!option || option.length > 24 || /[。；;]/.test(option)) return draft;
+  return draftBase({ ...draft, include: true, type: "blank", options: [], answerText: option });
+}
+
 function splitInlineOptions(line: string): string[] {
-  const normalized = line.normalize("NFKC").replace(/^[.。]\s*(?=[A-H]\s*[.、)）])/i, "");
+  const normalized = line
+    .normalize("NFKC")
+    .replace(/^[.。]\s*(?=[A-H]\s*[.、)）])/i, "")
+    .replace(/([)）\]】])\s*(?=[A-H]\s*[.、)）])/g, "$1\n");
+  if (normalized.includes("\n")) return normalized.split("\n").flatMap((part) => splitInlineOptions(part.trim())).filter(Boolean);
   const hits = [...normalized.matchAll(/([A-H])\s*[.、)）]\s*/gi)].filter((hit) => {
     const at = hit.index ?? 0;
     return at === 0 || /\s/.test(normalized[at - 1] ?? "");
@@ -544,7 +558,7 @@ function chapterHeading(line: string): { name: string; rest: string } | null {
 }
 
 function matchOption(line: string): { letter: string; text: string } | null {
-  const match = line.trim().normalize("NFKC").match(/^([A-H])\s*(?:[.、)）]\s*|\s+)(\S.*)$/i);
+  const match = line.trim().normalize("NFKC").match(/^([A-H])\s*(?:[.、)）]\s*|\s+)(\S.*)$/);
   if (!match) return null;
   return { letter: (match[1] ?? "").toUpperCase(), text: (match[2] ?? "").trim() };
 }
@@ -736,13 +750,16 @@ function parseText(text: string): ParseResult {
     const fromKey = parsed.answerText.trim() ? "" : (answerKeys.get(`${block.chapter}#${block.number}`) ?? "");
     if (fromKey) filled += 1;
     const chapterName = parsed.chapter || (block.chapter ? prettyChapter(block.chapter) : "");
-    if (!fromKey && chapterName === parsed.chapter) return parsed;
-    return draftBase({
-      ...parsed,
-      include: true,
-      answerText: parsed.answerText.trim() || fromKey,
-      chapter: chapterName,
-    });
+    const answered =
+      !fromKey && chapterName === parsed.chapter
+        ? parsed
+        : draftBase({
+            ...parsed,
+            include: true,
+            answerText: parsed.answerText.trim() || fromKey,
+            chapter: chapterName,
+          });
+    return promoteFillIn(answered);
   });
   if (filled > 0) fileWarnings.push(`已按章节后的答案表填上 ${filled} 道题的答案，题型也按选项和答案判断了。`);
   return { format: "text", bankName: "", drafts, fileWarnings };
