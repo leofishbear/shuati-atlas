@@ -474,16 +474,6 @@ function matchQuestionStart(line: string): { number: number; rest: string; follo
   return { number: Number(numbered[1]), rest, followsDecimal };
 }
 
-function promoteFillIn(draft: ImportDraft): ImportDraft {
-  if (draft.type !== "single" || draft.options.length < 2) return draft;
-  if (!/_{2,}|＿{2,}|—{2,}|―{2,}|–{2,}|－{2,}/.test(draft.stem)) return draft;
-  const letters = parseChoiceLetters(draft.answerText, draft.options.length);
-  if (!letters || letters.length !== 1) return draft;
-  const option = draft.options[letters[0]!.charCodeAt(0) - 65]?.trim() ?? "";
-  if (!option || option.length > 24 || /[。；;]/.test(option)) return draft;
-  return draftBase({ ...draft, include: true, type: "blank", options: [], answerText: option });
-}
-
 function splitInlineOptions(line: string): string[] {
   const normalized = line
     .normalize("NFKC")
@@ -759,7 +749,7 @@ function parseText(text: string): ParseResult {
             answerText: parsed.answerText.trim() || fromKey,
             chapter: chapterName,
           });
-    return promoteFillIn(answered);
+    return answered;
   });
   if (filled > 0) fileWarnings.push(`已按章节后的答案表填上 ${filled} 道题的答案，题型也按选项和答案判断了。`);
   return { format: "text", bankName: "", drafts, fileWarnings };

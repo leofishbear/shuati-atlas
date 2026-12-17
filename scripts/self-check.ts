@@ -76,9 +76,9 @@ const keyed = parseImport(
 assert.equal(keyed.kind, "questions");
 if (keyed.kind === "questions") {
   assert.equal(keyed.result.drafts.length, 2);
-  assert.equal(keyed.result.drafts[0]?.type, "blank");
-  assert.equal(keyed.result.drafts[0]?.answerText, "解释");
-  assert.equal(keyed.result.drafts[0]?.options.length, 0);
+  assert.equal(keyed.result.drafts[0]?.type, "single");
+  assert.equal(keyed.result.drafts[0]?.answerText, "B");
+  assert.equal(keyed.result.drafts[0]?.options[1], "解释");
   assert.equal(keyed.result.drafts[0]?.chapter, "第 1 章");
   assert.equal(keyed.result.drafts[0]?.include, true);
   assert.equal(keyed.result.drafts[1]?.options.length, 4);
@@ -130,12 +130,13 @@ const gaps = parseImport(
 );
 assert.equal(gaps.kind, "questions");
 if (gaps.kind === "questions") {
-  assert.equal(gaps.result.drafts[0]?.type, "blank");
-  assert.equal(gaps.result.drafts[0]?.answerText, "缩进");
+  assert.equal(gaps.result.drafts[0]?.type, "single");
+  assert.equal(gaps.result.drafts[0]?.answerText, "C");
+  assert.equal(gaps.result.drafts[0]?.options[2], "缩进");
   assert.equal(gaps.result.drafts[1]?.type, "single");
   assert.equal(gaps.result.drafts[1]?.answerText, "B");
-  assert.equal(gaps.result.drafts[2]?.type, "blank");
-  assert.equal(gaps.result.drafts[2]?.answerText, "program");
+  assert.equal(gaps.result.drafts[2]?.type, "single");
+  assert.equal(gaps.result.drafts[2]?.answerText, "B");
 }
 
 const wordA = parseImport(
