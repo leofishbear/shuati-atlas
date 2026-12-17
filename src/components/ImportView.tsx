@@ -55,7 +55,7 @@ export function ImportView() {
     );
   }
 
-  function applyText(text: string, nextHint: Hint, source?: { label: string; warnings: string[] }) {
+  function applyText(text: string, nextHint: Hint, source?: { label?: string; warnings?: string[]; bankName?: string; commit?: boolean }) {
     const parsed = parseImport(text, nextHint);
     setMessage("");
     if (parsed.kind === "backup") {
@@ -66,10 +66,47 @@ export function ImportView() {
       return;
     }
     setBackupPayload(null);
-    setDrafts(parsed.result.drafts);
     setFileWarnings([...(source?.warnings ?? []), ...parsed.result.fileWarnings]);
     setFormatLabel(source?.label ?? (parsed.result.format === "json" ? "JSON" : parsed.result.format === "csv" ? "CSV / TSV" : "纯文本"));
-    if (parsed.result.bankName) setBankName(parsed.result.bankName);
+    const title = source?.bankName?.trim() || parsed.result.bankName || bankName;
+    if (title) setBankName(title);
+    if (source?.commit) {
+      place(parsed.result.drafts, title, "new");
+      return;
+    }
+    setDrafts(parsed.result.drafts);
+  }
+
+  function place(list: ImportDraft[], name: string, target: "new" | "append") {
+    const ready: Question[] = [];
+    const held: ImportDraft[] = [];
+    for (const draft of list) {
+      if (!draft.include) {
+        held.push(draft);
+        continue;
+      }
+      const built = materialize(draft, uid("q"));
+      if (!built.question) held.push({ ...draft, warnings: built.warnings, include: true });
+      else ready.push(built.question);
+    }
+    const title = name.trim() || "导入的题库";
+    if (ready.length === 0) {
+      setDrafts(list);
+      setMessage("这些题还不能入库。看一下每题下面的提示，改完再点导入。");
+      return;
+    }
+    const append = target === "append" && activeBank;
+    if (append) actions.importQuestions(activeBank.id, ready);
+    else actions.importNewBank(title, ready);
+    setBankName(title);
+    setBankMode("append");
+    setRaw("");
+    if (held.length === 0) {
+      router.push("/");
+      return;
+    }
+    setDrafts(held);
+    setMessage(`已导入 ${ready.length} 题到「${append ? activeBank.name : title}」。还有 ${held.length} 题没放进去。`);
   }
 
   async function readFile(file: File) {
@@ -81,7 +118,8 @@ export function ImportView() {
         const extracted = await extractPdfText(await file.arrayBuffer());
         setRaw(extracted.text);
         setHint("text");
-        applyText(extracted.text, "text", { label: "PDF", warnings: extracted.warnings });
+        const title = file.name.replace(/\.[^.]+$/, "").trim();
+        applyText(extracted.text, "text", { label: "PDF", warnings: extracted.warnings, bankName: title, commit: true });
       } catch (error) {
         setDrafts(null);
         setBackupPayload(null);
@@ -97,7 +135,7 @@ export function ImportView() {
       setRaw(text);
       const nextHint: Hint = name.endsWith(".json") ? "json" : name.endsWith(".csv") || name.endsWith(".tsv") ? "csv" : name.endsWith(".md") || name.endsWith(".txt") ? "text" : hint;
       setHint(nextHint === hint ? hint : nextHint);
-      applyText(text, nextHint);
+      applyText(text, nextHint, { bankName: file.name.replace(/\.[^.]+$/, "").trim(), commit: true });
     };
     reader.readAsText(file, "utf-8");
   }
@@ -108,25 +146,11 @@ export function ImportView() {
 
   function commitQuestions() {
     if (!drafts) return;
-    const chosen = drafts.filter((draft) => draft.include);
-    if (chosen.length === 0) {
+    if (drafts.every((draft) => !draft.include)) {
       setMessage("还没有勾选要导入的题。");
       return;
     }
-    const questions: Question[] = [];
-    const blocked: string[] = [];
-    chosen.forEach((draft, index) => {
-      const built = materialize(draft, uid("q"));
-      if (!built.question) blocked.push(`第 ${index + 1} 题：${built.warnings.join("；") || "无法入库"}`);
-      else questions.push(built.question);
-    });
-    if (blocked.length > 0) {
-      setMessage(blocked.slice(0, 4).join(" "));
-      return;
-    }
-    if (bankMode === "append" && activeBank) actions.importQuestions(activeBank.id, questions);
-    else actions.importNewBank(bankName.trim() || "导入的题库", questions);
-    router.push("/");
+    place(drafts, bankName, bankMode);
   }
 
   return (
@@ -134,7 +158,7 @@ export function ImportView() {
       <header className="page-head">
         <p className="kicker">入库</p>
         <h1>导入题库</h1>
-        <p className="deck">JSON、CSV、TSV、纯文本，以及可选中文字的 PDF，都能先预览再入库。整库备份会连错题、笔记和复习进度一起带走。</p>
+        <p className="deck">选中 JSON、CSV、TSV、纯文本或 PDF 后，能识别的题会直接入库。整库备份会连错题、笔记和复习进度一起带走。</p>
       </header>
 
       <section className="panel">
@@ -198,7 +222,7 @@ export function ImportView() {
           if (file) readFile(file);
         }}
       >
-        <p>{reading ? "正在读取 PDF…" : "选择 .json、.csv、.tsv、.txt、.md 或 .pdf。电脑上也可以把文件拖到这里。"}</p>
+        <p>{reading ? "正在读取并导入…" : "选择 .json、.csv、.tsv、.txt、.md 或 .pdf，选中后直接入库。电脑上也可以把文件拖到这里。"}</p>
         <label className="btn-ghost btn-small">
           选择文件
           <input
@@ -218,8 +242,8 @@ export function ImportView() {
         <span>或直接粘贴</span>
         <textarea value={raw} onChange={(event) => setRaw(event.target.value)} rows={8} placeholder="把题目或 JSON 粘在这里" />
       </label>
-      <button type="button" className="btn" onClick={() => applyText(raw, hint)}>
-        解析并预览
+      <button type="button" className="btn" onClick={() => applyText(raw, hint, { commit: true })}>
+        导入
       </button>
 
       {fileWarnings.length > 0 ? (
@@ -267,33 +291,42 @@ export function ImportView() {
 
       {drafts ? (
         <section className="preview">
-          <div className="result-head">
-            <strong>
-              {formatLabel} · 识别 {drafts.length} 题
-            </strong>
-            <span className="num">
-              单选 {counts.single} · 多选 {counts.multiple} · 填空 {counts.blank} · 将导入 {counts.included}
-            </span>
-          </div>
-          <div className="page-actions">
-            <button type="button" className="btn-ghost btn-small" onClick={() => setDrafts(drafts.map((draft) => ({ ...draft, include: draft.warnings.length === 0 })))}>
-              只保留没有警告的题
+          <div className="import-bar">
+            <div className="result-head">
+              <strong>
+                {formatLabel} · 还有 {drafts.length} 题
+              </strong>
+              <span className="num">
+                单选 {counts.single} · 多选 {counts.multiple} · 填空 {counts.blank}
+              </span>
+            </div>
+            <button type="button" className="btn" onClick={commitQuestions}>
+              导入 {counts.included} 题
             </button>
-            <button type="button" className="btn-ghost btn-small" onClick={() => setDrafts(drafts.map((draft) => revalidateDraft({ ...draft, include: true })))}>
-              全部勾选
-            </button>
+            <div className="page-actions">
+              <button type="button" className="btn-ghost btn-small" onClick={() => setDrafts(drafts.map((draft) => ({ ...draft, include: draft.warnings.length === 0 })))}>
+                只保留没有警告的题
+              </button>
+              <button type="button" className="btn-ghost btn-small" onClick={() => setDrafts(drafts.map((draft) => ({ ...draft, include: true })))}>
+                全部勾选
+              </button>
+            </div>
           </div>
           <ol className="preview-list">
             {drafts.map((draft, index) => (
               <li key={draft.key} className="preview-card">
                 <div className="preview-top">
-                  <label>
+                  <label className="include-toggle">
                     <input
                       type="checkbox"
                       checked={draft.include}
-                      onChange={(event) => updateDraft(draft.key, (item) => ({ ...item, include: event.target.checked }))}
+                      aria-label={`包含第 ${index + 1} 题`}
+                      onChange={(event) => {
+                        const include = event.target.checked;
+                        setDrafts((current) => current?.map((item) => (item.key === draft.key ? { ...item, include } : item)) ?? null);
+                      }}
                     />
-                    导入
+                    包含
                   </label>
                   <span className="num">{String(index + 1).padStart(2, "0")}</span>
                   <select
@@ -368,7 +401,7 @@ export function ImportView() {
               </label>
             ) : null}
             <button type="button" className="btn" onClick={commitQuestions}>
-              确认导入 {counts.included} 题
+              导入 {counts.included} 题
             </button>
           </div>
         </section>

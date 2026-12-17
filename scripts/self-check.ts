@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { diffChars } from "../src/lib/diff";
 import { gradeBlanks, normalizeAnswer, splitSynonyms } from "../src/lib/grade";
 import { layoutTextItems, prepareExamText } from "../src/lib/pdf";
-import { CSV_TEMPLATE, JSON_TEMPLATE, TEXT_GUIDE, materialize, parseImport } from "../src/lib/parse";
+import { CSV_TEMPLATE, JSON_TEMPLATE, TEXT_GUIDE, materialize, parseImport, revalidateDraft } from "../src/lib/parse";
 import { applyGrade } from "../src/lib/srs";
 import { buildDrill, masteryStatus } from "../src/lib/stats";
 import { commitReview, createBank, createInitialState, sanitizeState, setMasteryThreshold, upsertQuestion } from "../src/lib/state";
@@ -186,6 +186,9 @@ if (malformed.kind === "questions") {
   assert.equal(malformed.result.drafts.length, 1);
   assert.equal(malformed.result.drafts[0]?.include, false);
   assert.ok((malformed.result.drafts[0]?.warnings.length ?? 0) > 0);
+  const kept = revalidateDraft({ ...malformed.result.drafts[0]!, include: true });
+  assert.equal(kept.include, true);
+  assert.ok(kept.warnings.length > 0);
 }
 
 const older = { ...state, revision: 1 };

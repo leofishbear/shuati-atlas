@@ -649,7 +649,7 @@ export function parseImport(text: string, hint: "auto" | "json" | "csv" | "text"
 
 export function revalidateDraft(draft: ImportDraft): ImportDraft {
   const checked = withWarnings({ ...draft, include: true, warnings: [] });
-  return { ...checked, include: checked.include ? draft.include : false };
+  return { ...checked, include: draft.include };
 }
 
 export const JSON_TEMPLATE = `{
