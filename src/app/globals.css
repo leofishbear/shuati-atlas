@@ -601,6 +601,49 @@ h3 { font-size: 0.96rem; margin-bottom: 0.35rem; }
 .empty { padding: 2.2rem 1rem; text-align: center; }
 .footnote { margin-top: 0.9rem; }
 
+/* Resume banner */
+.resume-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1.05rem;
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+}
+.resume-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+.resume-copy strong {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.resume-copy span {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.resume-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.55rem;
+}
+.review-head .review-title { margin: 0; }
+
+.session-dock { display: none; }
+
 /* Practice view */
 .mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.65rem; }
 .mode-card {
@@ -870,6 +913,44 @@ code { font-family: var(--mono); font-size: 0.88em; }
   .inline-add, .split-fields, .page-actions, .modal-actions, .template-row { align-items: stretch; }
   .inline-add > button, .page-actions > .btn, .page-actions > .btn-ghost, .page-actions > .btn-danger { flex: 1 1 auto; }
   .key-hint { display: none; }
+  .desktop-action-row,
+  .desktop-inline-next { display: none; }
+  .session { padding-bottom: calc(6.4rem + env(safe-area-inset-bottom)); }
+  .session-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(3.7rem + env(safe-area-inset-bottom));
+    z-index: 11;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 1rem;
+    background: color-mix(in srgb, var(--surface) 95%, transparent);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--rule);
+  }
+  .dock-status {
+    font-size: 0.84rem;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dock-status.is-ok { color: var(--ok); font-weight: 500; }
+  .dock-status.is-bad { color: var(--danger); font-weight: 500; }
+  .dock-btns {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-shrink: 0;
+  }
+  .session-dock .btn,
+  .session-dock .btn-ghost {
+    min-height: 44px;
+    padding: 0.42rem 1.05rem;
+  }
   .bottom-link { min-height: 44px; justify-content: center; }
   .bank-tab { max-width: 100%; }
   .callout .text-link { margin-left: 0.35rem; }

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatPercent, letterOf, searchHaystack, TYPE_LABEL } from "@/lib/format";
+import { loadSavedSession, type SavedSessionEntry } from "@/lib/sessionStore";
 import { bankStats, masteryStatus } from "@/lib/stats";
 import type { MasteryStatus, Question, QuestionProgress, QuestionType } from "@/lib/types";
 import { progressKey } from "@/lib/types";
@@ -21,6 +22,7 @@ export function HomeCatalog() {
   const [tag, setTag] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
+  const [savedEntry, setSavedEntry] = useState<SavedSessionEntry | null>(null);
   const [editor, setEditor] = useState<Question | null | "new" | null>(null);
   const [newBank, setNewBank] = useState("");
   const [rename, setRename] = useState("");
@@ -28,6 +30,16 @@ export function HomeCatalog() {
   const [confirmBank, setConfirmBank] = useState(false);
 
   const stats = activeBank && state ? bankStats(activeBank, state.progress, now) : null;
+  const validIds = useMemo(() => new Set((activeBank?.questions ?? []).map((question) => question.id)), [activeBank]);
+
+  useEffect(() => {
+    if (!ready || !activeBank) {
+      setSavedEntry(null);
+      return;
+    }
+    setSavedEntry(loadSavedSession(activeBank.id, validIds));
+  }, [ready, activeBank, validIds]);
+
   const chapters = useMemo(() => {
     if (!activeBank) return [];
     return [...new Set(activeBank.questions.map((question) => question.chapter).filter(Boolean))];
@@ -226,6 +238,7 @@ export function HomeCatalog() {
           <h1>{activeBank.name}</h1>
           <p className="inline-metrics num">
             <span>{stats.total} 题</span>
+            <span>未刷 {counts.new}</span>
             <span>已练 {stats.practiced}</span>
             <span>正确率 {formatPercent(stats.accuracy)}</span>
             {stats.activeMistakes > 0 ? <span className="metric-bad">错题 {stats.activeMistakes}</span> : <span>错题 0</span>}
@@ -234,7 +247,17 @@ export function HomeCatalog() {
         </div>
 
         <div className="focus-actions">
-          <Link className="btn" href="/practice?mode=sequential&autostart=1">
+          {savedEntry ? (
+            <Link className="btn" href="/practice?resume=1">
+              继续上次 ({savedEntry.session.index + 1}/{savedEntry.session.ids.length})
+            </Link>
+          ) : null}
+          {counts.new > 0 ? (
+            <Link className={savedEntry ? "btn-ghost" : "btn"} href="/practice?mode=unseen&autostart=1">
+              只刷未刷 ({counts.new})
+            </Link>
+          ) : null}
+          <Link className={savedEntry || counts.new > 0 ? "btn-ghost" : "btn"} href="/practice?mode=sequential&autostart=1">
             顺序刷题
           </Link>
           <Link className="btn-ghost" href="/practice?mode=random&autostart=1">

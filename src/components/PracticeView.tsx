@@ -9,32 +9,21 @@ import { useAtlas } from "./AtlasProvider";
 import { gradeBlanks, gradeChoice } from "@/lib/grade";
 import { letterOf, TYPE_LABEL } from "@/lib/format";
 import { splitStem } from "@/lib/parse";
+import {
+  clearSavedSession,
+  loadSavedSession,
+  saveActiveSession,
+  type PracticeMode as Mode,
+  type PracticeSession as Session,
+  type SavedSessionEntry,
+} from "@/lib/sessionStore";
 import { buildDrill, isActiveMistake, masteryStatus } from "@/lib/stats";
 import type { Question, QuestionType } from "@/lib/types";
 import { progressKey } from "@/lib/types";
 
-type Mode = "sequential" | "random" | "focus" | "mistakes" | "drill" | "single";
-
-interface Session {
-  mode: Mode;
-  ids: string[];
-  index: number;
-  phase: "answer" | "review" | "summary";
-  selected: string[];
-  blanks: string[];
-  autoCorrect: boolean;
-  finalCorrect: boolean;
-  perBlank: boolean[];
-  override?: "as-correct" | "as-wrong";
-  reasons: string[];
-  note: string;
-  log: Array<{ id: string; correct: boolean }>;
-  message: string;
-  noteText: string;
-}
-
 const MODE_LABEL: Record<Mode, string> = {
   sequential: "顺序刷题",
+  unseen: "只刷未刷",
   random: "随机刷题",
   focus: "专项突破",
   mistakes: "错题重刷",
@@ -57,15 +46,53 @@ export function PracticeView() {
   const params = useSearchParams();
   const { ready, state, activeBank, now, actions } = useAtlas();
   const [session, setSession] = useState<Session | null>(null);
+  const [savedEntry, setSavedEntry] = useState<SavedSessionEntry | null>(null);
   const [focusType, setFocusType] = useState<QuestionType | "all">("all");
   const [focusChapter, setFocusChapter] = useState("");
   const [focusTag, setFocusTag] = useState("");
   const [limit, setLimit] = useState(20);
   const [setupMessage, setSetupMessage] = useState("");
   const signatureRef = useRef("");
+  const prevBankIdRef = useRef<string | null>(null);
 
   const questions = activeBank?.questions ?? [];
   const byId = useMemo(() => new Map(questions.map((question) => [question.id, question])), [questions]);
+  const validIds = useMemo(() => new Set(questions.map((question) => question.id)), [questions]);
+
+  const unseenCount = useMemo(() => {
+    if (!activeBank || !state) return 0;
+    let count = 0;
+    for (const question of activeBank.questions) {
+      if (masteryStatus(state.progress[progressKey(activeBank.id, question.id)], now) === "new") {
+        count += 1;
+      }
+    }
+    return count;
+  }, [activeBank, state, now]);
+
+  // Load saved resume session whenever activeBank changes
+  useEffect(() => {
+    if (!ready || !activeBank) return;
+    if (prevBankIdRef.current !== null && prevBankIdRef.current !== activeBank.id) {
+      setSession(null);
+      setSetupMessage("");
+    }
+    prevBankIdRef.current = activeBank.id;
+    setSavedEntry(loadSavedSession(activeBank.id, validIds));
+  }, [ready, activeBank, validIds]);
+
+  // Persist active session progress automatically
+  useEffect(() => {
+    if (!activeBank || !session) return;
+    if (session.mode === "single") return;
+    if (session.phase === "summary") {
+      clearSavedSession(activeBank.id);
+      setSavedEntry(null);
+      return;
+    }
+    saveActiveSession(activeBank.id, session);
+    setSavedEntry({ bankId: activeBank.id, savedAt: Date.now(), session });
+  }, [activeBank, session]);
 
   function queueFor(mode: Mode, qid: string | null): { ids: string[]; note: string } | null {
     if (!activeBank || !state) return null;
@@ -74,6 +101,9 @@ export function PracticeView() {
       return question ? { ids: [question.id], note: "" } : { ids: [], note: "这道题不在当前题库里。" };
     }
     let pool = questions;
+    if (mode === "unseen") {
+      pool = questions.filter((question) => masteryStatus(state.progress[progressKey(activeBank.id, question.id)], now) === "new");
+    }
     if (mode === "focus") {
       pool = questions.filter((question) => {
         if (focusType !== "all" && question.type !== focusType) return false;
@@ -95,7 +125,12 @@ export function PracticeView() {
     if (ids.length === 0) {
       return {
         ids: [],
-        note: mode === "mistakes" ? "当前题库没有活跃错题。" : "这个范围里没有题目。",
+        note:
+          mode === "unseen"
+            ? "当前题库里的题目都已经刷过了。"
+            : mode === "mistakes"
+              ? "当前题库没有活跃错题。"
+              : "这个范围里没有题目。",
       };
     }
     return { ids, note: "" };
@@ -129,19 +164,48 @@ export function PracticeView() {
     });
   }
 
+  function resumeSaved() {
+    if (!activeBank) return;
+    const latest = loadSavedSession(activeBank.id, validIds);
+    if (!latest) {
+      setSavedEntry(null);
+      setSetupMessage("没有可继续的刷题进度。");
+      return;
+    }
+    setSetupMessage("");
+    setSession(latest.session);
+  }
+
+  function discardSaved() {
+    if (!activeBank) return;
+    clearSavedSession(activeBank.id);
+    setSavedEntry(null);
+  }
+
   const autoMode = params.get("mode");
   const autoQid = params.get("qid");
   const autostart = params.get("autostart") === "1";
-  const signature = `${autoMode ?? ""}|${autoQid ?? ""}|${autostart ? "1" : ""}|${activeBank?.id ?? ""}`;
+  const autoResume = params.get("resume") === "1";
+  const signature = `${autoMode ?? ""}|${autoQid ?? ""}|${autostart ? "1" : ""}|${autoResume ? "1" : ""}|${activeBank?.id ?? ""}`;
 
   useEffect(() => {
-    if (!ready || !autostart || !autoMode) return;
+    if (!ready || !activeBank) return;
     if (signatureRef.current === signature) return;
     signatureRef.current = signature;
-    begin(autoMode as Mode, autoQid);
+    if (autoResume) {
+      const latest = loadSavedSession(activeBank.id, validIds);
+      if (latest) {
+        setSetupMessage("");
+        setSession(latest.session);
+        return;
+      }
+    }
+    if (autostart && autoMode) {
+      begin(autoMode as Mode, autoQid);
+    }
     // begin reads the latest bank via closure when the signature changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, signature, autostart, autoMode, autoQid]);
+  }, [ready, signature, autostart, autoResume, autoMode, autoQid, activeBank]);
 
   if (!ready || !state) {
     return (
@@ -180,9 +244,29 @@ export function PracticeView() {
           <p className="deck">
             {session?.phase === "summary"
               ? "下面是这一卷的对错。错题已经写进错题本，并按 1 天、3 天、7 天、15 天安排复习。"
-              : "顺序、随机、专项、错题和今日纠错卷。单选用数字或字母，多选可以来回改，回车提交。"}
+              : "顺序、随机、专项、错题和今日纠错卷。中途退出会自动记住进度，下次回来可直接接着刷。"}
           </p>
         </header>
+      ) : null}
+
+      {!session && savedEntry ? (
+        <section className="resume-banner" aria-label="继续上次刷题">
+          <div className="resume-copy">
+            <strong>继续上次进度 · {MODE_LABEL[savedEntry.session.mode]}</strong>
+            <span className="num">
+              停在第 {savedEntry.session.index + 1} / {savedEntry.session.ids.length} 题
+              {savedEntry.session.log.length > 0 ? ` · 已完成 ${savedEntry.session.log.length} 题` : ""}
+            </span>
+          </div>
+          <div className="resume-actions">
+            <button type="button" className="btn btn-small" onClick={resumeSaved}>
+              继续刷题
+            </button>
+            <button type="button" className="text-button subtle-action" onClick={discardSaved}>
+              放弃
+            </button>
+          </div>
+        </section>
       ) : null}
 
       {session?.phase === "summary" ? (
@@ -227,9 +311,10 @@ export function PracticeView() {
         <section className="mode-grid">
           {(
             [
+              ["unseen", unseenCount > 0 ? `还有 ${unseenCount} 题从未刷过，按顺序刷完。` : "当前题库的题目已全部刷过。"],
               ["sequential", "按目录顺序做完当前题库。"],
-              ["random", "打乱之后抽一批。"],
-              ["focus", "按章节、考点或题型收窄。"],
+              ["random", "打乱之后抽一批练习。"],
+              ["focus", "按章节、考点或题型收窄范围。"],
               ["mistakes", "只重刷还没攻克的错题。"],
               ["drill", "把到期题、错题和薄弱考点加权成一卷。"],
             ] as const
@@ -322,6 +407,7 @@ function SessionRun({
   onExit: () => void;
 }) {
   const { state } = useAtlas();
+  const reviewRef = useRef<HTMLDivElement | null>(null);
   const holder = useRef({ session, question, submit: () => {}, next: () => {}, toggle: (_letter: string) => {} });
 
   function submit() {
@@ -365,6 +451,7 @@ function SessionRun({
     const index = current.index + 1;
     if (index >= current.ids.length) {
       onChange({ ...current, phase: "summary", log, message: "" });
+      if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     const upcomingId = current.ids[index];
@@ -385,6 +472,7 @@ function SessionRun({
       log,
       message: "",
     });
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function toggle(letter: string) {
@@ -440,6 +528,11 @@ function SessionRun({
   const record = state?.progress[progressKey(bankId, question.id)];
   const status = masteryStatus(record, now);
   const showNote = Boolean(record?.note) && (status === "wrong" || status === "due" || session.mode === "mistakes" || session.mode === "drill");
+  const isLast = session.index + 1 >= session.ids.length;
+  const canSubmit =
+    question.type === "blank"
+      ? session.blanks.some((value) => value.trim().length > 0)
+      : session.selected.length > 0;
 
   return (
     <article className="session">
@@ -448,7 +541,7 @@ function SessionRun({
           {MODE_LABEL[session.mode]} · {session.index + 1} / {session.ids.length}
         </p>
         <button type="button" className="text-button" onClick={onExit}>
-          结束本卷
+          {session.mode === "single" ? "返回" : "暂存退出"}
         </button>
       </div>
       {session.noteText ? <p className="deck tight">{session.noteText}</p> : null}
@@ -527,20 +620,62 @@ function SessionRun({
       ) : null}
 
       {session.phase === "review" ? (
-        <ReviewPanel
-          session={session}
-          question={question}
-          customTags={customTags}
-          onChange={onChange}
-          onNext={next}
-        />
+        <div ref={reviewRef}>
+          <ReviewPanel
+            session={session}
+            question={question}
+            customTags={customTags}
+            onChange={onChange}
+            onNext={next}
+          />
+        </div>
       ) : (
-        <div className="modal-actions">
+        <div className="modal-actions desktop-action-row">
           <button type="button" className="btn" onClick={submit}>
             提交
           </button>
         </div>
       )}
+
+      {/* Mobile sticky action bar so users never have to scroll down to tap Submit / Next */}
+      <div className="session-dock" role="region" aria-label="快捷操作">
+        {session.phase === "review" ? (
+          <>
+            <span className={session.finalCorrect ? "dock-status is-ok" : "dock-status is-bad"}>
+              {session.finalCorrect ? "答对了" : question.type === "blank" ? "记为错题" : `答案 ${question.answer.join("、")}`}
+            </span>
+            <div className="dock-btns">
+              <button
+                type="button"
+                className="btn-ghost btn-small"
+                onClick={() => reviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              >
+                看解析
+              </button>
+              <button type="button" className="btn" onClick={next}>
+                {isLast ? "看结果" : "下一题"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="dock-status">
+              {question.type === "blank"
+                ? canSubmit
+                  ? "已填写"
+                  : "请填写答案"
+                : session.selected.length > 0
+                  ? `已选 ${session.selected.slice().sort().join("、")}`
+                  : question.type === "multiple"
+                    ? "可多选"
+                    : "请选择一项"}
+            </span>
+            <button type="button" className="btn" onClick={submit}>
+              提交答案
+            </button>
+          </>
+        )}
+      </div>
     </article>
   );
 }
@@ -651,7 +786,12 @@ function ReviewPanel({
 
   return (
     <div className={session.finalCorrect ? "review banner-ok" : "review banner-bad"} aria-live="polite">
-      <p className="review-title">{session.finalCorrect ? "答对了" : "这题先记成错题"}</p>
+      <div className="review-head">
+        <p className="review-title">{session.finalCorrect ? "答对了" : "这题先记成错题"}</p>
+        <button type="button" className="btn btn-small desktop-inline-next" onClick={onNext}>
+          {session.index + 1 >= session.ids.length ? "看本卷结果" : "下一题"}
+        </button>
+      </div>
       {question.type === "blank" ? (
         <>
           {accepts.map((list, index) =>
@@ -698,7 +838,7 @@ function ReviewPanel({
           placeholder="下次复习时，这则笔记会收在题目旁边。"
         />
       </label>
-      <div className="modal-actions">
+      <div className="modal-actions desktop-action-row">
         <button type="button" className="btn" onClick={onNext}>
           {session.index + 1 >= session.ids.length ? "看本卷结果" : "下一题"}
         </button>
