@@ -644,6 +644,124 @@ h3 { font-size: 0.96rem; margin-bottom: 0.35rem; }
 
 .session-dock { display: none; }
 
+/* v3 practice sheet & controls */
+.panel-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.55rem;
+}
+.panel-head-row h2 { margin: 0; }
+
+.session-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.mini-toggle {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.mini-toggle[aria-pressed="true"] {
+  border-color: var(--rule-strong);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.sheet-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.sheet-trigger:hover { border-color: var(--rule-strong); color: var(--ink); }
+.sheet-caret { font-size: 0.72rem; opacity: 0.75; }
+
+.sheet-panel {
+  margin: 0.7rem 0 0.4rem;
+  padding: 0.85rem 0.95rem;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+.sheet-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.sheet-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--faint);
+}
+.sheet-legend .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--rule-strong);
+}
+.sheet-legend .dot.is-ok { background: var(--ok); border-color: var(--ok); }
+.sheet-legend .dot.is-bad { background: var(--danger); border-color: var(--danger); }
+
+.sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(2.15rem, 1fr));
+  gap: 0.38rem;
+}
+.sheet-cell {
+  height: 2.1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--rule);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 0.82rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.sheet-cell.is-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: transparent;
+}
+.sheet-cell.is-bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: transparent;
+}
+.sheet-cell.is-current {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.note-toggle-row {
+  margin-top: 0.6rem;
+}
+
 /* Practice view */
 .mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.65rem; }
 .mode-card {

@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { formatWhen, TYPE_LABEL } from "@/lib/format";
+import { saveCustomQueue } from "@/lib/sessionStore";
 import { isActiveMistake, topWrongOptions } from "@/lib/stats";
 import type { MasteryThreshold, Question, QuestionType } from "@/lib/types";
 import { PRESET_REASONS, progressKey } from "@/lib/types";
@@ -12,6 +14,7 @@ import { ReasonPicker } from "./ReasonPicker";
 type SortKey = "errors" | "recent" | "due";
 
 export function MistakeBook() {
+  const router = useRouter();
   const { ready, state, activeBank, actions } = useAtlas();
   const [reason, setReason] = useState("");
   const [chapter, setChapter] = useState("");
@@ -78,6 +81,26 @@ export function MistakeBook() {
     ...Object.values(state.progress).flatMap((record) => record.errorReasons),
   ]);
 
+  function startFilteredPractice() {
+    if (!activeBank || rows.length === 0) return;
+    const summaryParts = [
+      reason ? `错因：${reason}` : "",
+      type !== "all" ? TYPE_LABEL[type] : "",
+      chapter,
+      tag ? `#${tag}` : "",
+    ].filter(Boolean);
+    const note =
+      summaryParts.length > 0
+        ? `按错题本筛选组卷（${summaryParts.join(" · ")}），共 ${rows.length} 题。`
+        : `按错题本当前排序组卷，共 ${rows.length} 题。`;
+    saveCustomQueue(
+      activeBank.id,
+      rows.map((item) => item.question.id),
+      note,
+    );
+    router.push("/practice?mode=custom&autostart=1");
+  }
+
   return (
     <>
       <header className="page-head">
@@ -105,7 +128,7 @@ export function MistakeBook() {
         <p className="diff-note">错题复习间隔是 1 天、3 天、7 天、15 天。再错就回到 1 天。</p>
       </section>
 
-      <div className="facets">
+      <div className="facets panel">
         <div className="facet">
           <span className="facet-name">错因</span>
           <div className="facet-options">
@@ -157,8 +180,14 @@ export function MistakeBook() {
       </div>
 
       <div className="result-head">
-        <strong>{showMastered ? "错过的题" : "活跃错题"}</strong>
-        <span>{rows.length} 题</span>
+        <strong>
+          {showMastered ? "错过的题" : "活跃错题"} <span className="num">({rows.length})</span>
+        </strong>
+        {rows.length > 0 ? (
+          <button type="button" className="btn btn-small" onClick={startFilteredPractice}>
+            重刷当前这 {rows.length} 题
+          </button>
+        ) : null}
       </div>
 
       {rows.length === 0 ? (
@@ -201,11 +230,13 @@ export function MistakeBook() {
           })}
         </ol>
       )}
-      <p className="page-actions">
-        <Link className="btn" href="/practice?mode=mistakes&autostart=1">
-          重刷这些错题
-        </Link>
-      </p>
+      {rows.length > 0 ? (
+        <p className="page-actions">
+          <button type="button" className="btn" onClick={startFilteredPractice}>
+            重刷当前这 {rows.length} 题
+          </button>
+        </p>
+      ) : null}
     </>
   );
 }

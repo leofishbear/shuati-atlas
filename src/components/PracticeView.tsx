@@ -11,8 +11,12 @@ import { letterOf, TYPE_LABEL } from "@/lib/format";
 import { splitStem } from "@/lib/parse";
 import {
   clearSavedSession,
+  loadCustomQueue,
+  loadInstantSingle,
   loadSavedSession,
   saveActiveSession,
+  saveInstantSingle,
+  type AnswerSnapshot,
   type PracticeMode as Mode,
   type PracticeSession as Session,
   type SavedSessionEntry,
@@ -28,6 +32,7 @@ const MODE_LABEL: Record<Mode, string> = {
   focus: "专项突破",
   mistakes: "错题重刷",
   drill: "今日纠错卷",
+  custom: "筛选错题重刷",
   single: "单题练习",
 };
 
@@ -47,6 +52,7 @@ export function PracticeView() {
   const { ready, state, activeBank, now, actions } = useAtlas();
   const [session, setSession] = useState<Session | null>(null);
   const [savedEntry, setSavedEntry] = useState<SavedSessionEntry | null>(null);
+  const [instantSingle, setInstantSingle] = useState(true);
   const [focusType, setFocusType] = useState<QuestionType | "all">("all");
   const [focusChapter, setFocusChapter] = useState("");
   const [focusTag, setFocusTag] = useState("");
@@ -59,6 +65,18 @@ export function PracticeView() {
   const byId = useMemo(() => new Map(questions.map((question) => [question.id, question])), [questions]);
   const validIds = useMemo(() => new Set(questions.map((question) => question.id)), [questions]);
 
+  useEffect(() => {
+    setInstantSingle(loadInstantSingle());
+  }, []);
+
+  function toggleInstantSingle() {
+    setInstantSingle((prev) => {
+      const next = !prev;
+      saveInstantSingle(next);
+      return next;
+    });
+  }
+
   const unseenCount = useMemo(() => {
     if (!activeBank || !state) return 0;
     let count = 0;
@@ -70,7 +88,6 @@ export function PracticeView() {
     return count;
   }, [activeBank, state, now]);
 
-  // Load saved resume session whenever activeBank changes
   useEffect(() => {
     if (!ready || !activeBank) return;
     if (prevBankIdRef.current !== null && prevBankIdRef.current !== activeBank.id) {
@@ -81,7 +98,6 @@ export function PracticeView() {
     setSavedEntry(loadSavedSession(activeBank.id, validIds));
   }, [ready, activeBank, validIds]);
 
-  // Persist active session progress automatically
   useEffect(() => {
     if (!activeBank || !session) return;
     if (session.mode === "single") return;
@@ -99,6 +115,12 @@ export function PracticeView() {
     if (mode === "single") {
       const question = qid ? byId.get(qid) : undefined;
       return question ? { ids: [question.id], note: "" } : { ids: [], note: "这道题不在当前题库里。" };
+    }
+    if (mode === "custom") {
+      const custom = loadCustomQueue(activeBank.id);
+      const ids = (custom?.ids ?? []).filter((id) => validIds.has(id));
+      if (ids.length === 0) return { ids: [], note: "未找到筛选错题队列，请从错题本重新发起。" };
+      return { ids, note: custom?.note ?? "" };
     }
     let pool = questions;
     if (mode === "unseen") {
@@ -159,6 +181,7 @@ export function PracticeView() {
       reasons: record?.errorReasons ?? [],
       note: record?.note ?? "",
       log: [],
+      answers: {},
       message: "",
       noteText: built.note,
     });
@@ -280,6 +303,8 @@ export function PracticeView() {
           bankId={activeBank.id}
           customTags={state.customReasonTags}
           now={now}
+          instantSingle={instantSingle}
+          onToggleInstantSingle={toggleInstantSingle}
           onChange={(next) => setSession(next)}
           onCommit={(current, question) => {
             actions.commitReview({
@@ -293,6 +318,9 @@ export function PracticeView() {
               reasons: current.finalCorrect ? [] : current.reasons,
               note: current.note,
             });
+          }}
+          onUpdateMeta={(questionId, patch) => {
+            actions.updateMistake(activeBank.id, questionId, patch);
           }}
           onExit={() => setSession(null)}
         />
@@ -331,7 +359,17 @@ export function PracticeView() {
 
       {!session ? (
         <div className="panel focus-panel">
-          <h2>专项和题量</h2>
+          <div className="panel-head-row">
+            <h2>专项与偏好</h2>
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={instantSingle}
+              onClick={toggleInstantSingle}
+            >
+              单选点选即判：{instantSingle ? "开" : "关"}
+            </button>
+          </div>
           <div className="split-fields">
             <label className="field">
               <span>题型</span>
@@ -387,14 +425,23 @@ function blankSeed(question: Question | undefined): string[] {
   return Array.from({ length: count }, () => "");
 }
 
+function upsertLog(log: Array<{ id: string; correct: boolean }>, id: string, correct: boolean) {
+  const index = log.findIndex((item) => item.id === id);
+  if (index === -1) return [...log, { id, correct }];
+  return log.map((item, i) => (i === index ? { id, correct } : item));
+}
+
 function SessionRun({
   session,
   question,
   bankId,
   customTags,
   now,
+  instantSingle,
+  onToggleInstantSingle,
   onChange,
   onCommit,
+  onUpdateMeta,
   onExit,
 }: {
   session: Session;
@@ -402,19 +449,67 @@ function SessionRun({
   bankId: string;
   customTags: string[];
   now: number;
+  instantSingle: boolean;
+  onToggleInstantSingle: () => void;
   onChange: (next: Session) => void;
   onCommit: (session: Session, question: Question) => void;
+  onUpdateMeta: (questionId: string, patch: { reasons?: string[]; note?: string }) => void;
   onExit: () => void;
 }) {
   const { state } = useAtlas();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const reviewRef = useRef<HTMLDivElement | null>(null);
-  const holder = useRef({ session, question, submit: () => {}, next: () => {}, toggle: (_letter: string) => {} });
+  const holder = useRef({
+    session,
+    question,
+    instantSingle,
+    submit: (_overrideSelected?: string[]) => {},
+    next: () => {},
+    toggle: (_letter: string) => {},
+  });
 
-  function submit() {
+  function snapshotOf(current: Session, committed: boolean): AnswerSnapshot {
+    return {
+      selected: current.selected,
+      blanks: current.blanks,
+      autoCorrect: current.autoCorrect,
+      finalCorrect: current.finalCorrect,
+      perBlank: current.perBlank,
+      override: current.override,
+      reasons: current.reasons,
+      note: current.note,
+      committed,
+    };
+  }
+
+  function flushCurrent(current: Session, currentQuestion: Question | null): {
+    answers: Record<string, AnswerSnapshot>;
+    log: Array<{ id: string; correct: boolean }>;
+  } {
+    const answers: Record<string, AnswerSnapshot> = { ...(current.answers ?? {}) };
+    let log = current.log;
+    if (currentQuestion && current.phase === "review") {
+      const existing = answers[currentQuestion.id];
+      if (!existing?.committed) {
+        onCommit(current, currentQuestion);
+      } else {
+        onUpdateMeta(currentQuestion.id, {
+          reasons: current.finalCorrect ? [] : current.reasons,
+          note: current.note,
+        });
+      }
+      answers[currentQuestion.id] = snapshotOf(current, true);
+      log = upsertLog(log, currentQuestion.id, current.finalCorrect);
+    }
+    return { answers, log };
+  }
+
+  function submit(overrideSelected?: string[]) {
     const current = holder.current.session;
     const currentQuestion = holder.current.question;
     if (!currentQuestion || current.phase !== "answer") return;
-    if (currentQuestion.type !== "blank" && current.selected.length === 0) {
+    const picked = overrideSelected ?? current.selected;
+    if (currentQuestion.type !== "blank" && picked.length === 0) {
       onChange({ ...current, message: "先选择选项，再提交。" });
       return;
     }
@@ -429,56 +524,97 @@ function SessionRun({
       correct = graded.correct;
       perBlank = graded.perBlank;
     } else {
-      correct = gradeChoice(current.selected, currentQuestion.answer);
+      correct = gradeChoice(picked, currentQuestion.answer);
     }
-    onChange({
+    const nextSession: Session = {
       ...current,
+      selected: picked,
       phase: "review",
       autoCorrect: correct,
       finalCorrect: correct,
       perBlank,
       override: undefined,
       message: "",
-    });
+    };
+    const answers = { ...(current.answers ?? {}), [currentQuestion.id]: snapshotOf(nextSession, false) };
+    onChange({ ...nextSession, answers });
+  }
+
+  function goTo(targetIndex: number) {
+    const current = holder.current.session;
+    const currentQuestion = holder.current.question;
+    if (targetIndex < 0 || targetIndex >= current.ids.length) return;
+    if (targetIndex === current.index) {
+      setSheetOpen(false);
+      return;
+    }
+    const { answers, log } = flushCurrent(current, currentQuestion);
+    const targetId = current.ids[targetIndex]!;
+    const target = state?.banks.find((bank) => bank.id === bankId)?.questions.find((item) => item.id === targetId);
+    const saved = answers[targetId];
+    setSheetOpen(false);
+
+    if (saved) {
+      onChange({
+        ...current,
+        index: targetIndex,
+        phase: "review",
+        selected: saved.selected,
+        blanks: saved.blanks,
+        autoCorrect: saved.autoCorrect,
+        finalCorrect: saved.finalCorrect,
+        perBlank: saved.perBlank,
+        override: saved.override,
+        reasons: saved.reasons,
+        note: saved.note,
+        log,
+        answers,
+        message: "",
+      });
+    } else {
+      const record = target && state ? state.progress[progressKey(bankId, target.id)] : undefined;
+      onChange({
+        ...current,
+        index: targetIndex,
+        phase: "answer",
+        selected: [],
+        blanks: blankSeed(target),
+        autoCorrect: false,
+        finalCorrect: false,
+        perBlank: [],
+        override: undefined,
+        reasons: record?.errorReasons ?? [],
+        note: record?.note ?? "",
+        log,
+        answers,
+        message: "",
+      });
+    }
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function next() {
     const current = holder.current.session;
     const currentQuestion = holder.current.question;
     if (!currentQuestion || current.phase !== "review") return;
-    onCommit(current, currentQuestion);
-    const log = [...current.log, { id: currentQuestion.id, correct: current.finalCorrect }];
     const index = current.index + 1;
     if (index >= current.ids.length) {
-      onChange({ ...current, phase: "summary", log, message: "" });
+      const { answers, log } = flushCurrent(current, currentQuestion);
+      onChange({ ...current, phase: "summary", log, answers, message: "" });
       if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    const upcomingId = current.ids[index];
-    const upcoming = state?.banks.find((bank) => bank.id === bankId)?.questions.find((item) => item.id === upcomingId);
-    const record = upcoming && state ? state.progress[progressKey(bankId, upcoming.id)] : undefined;
-    onChange({
-      ...current,
-      index,
-      phase: "answer",
-      selected: [],
-      blanks: blankSeed(upcoming),
-      autoCorrect: false,
-      finalCorrect: false,
-      perBlank: [],
-      override: undefined,
-      reasons: record?.errorReasons ?? [],
-      note: record?.note ?? "",
-      log,
-      message: "",
-    });
-    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+    goTo(index);
   }
 
   function toggle(letter: string) {
     const current = holder.current.session;
     const currentQuestion = holder.current.question;
     if (!currentQuestion || current.phase !== "answer" || currentQuestion.type === "blank") return;
+    if (currentQuestion.type === "single" && holder.current.instantSingle) {
+      submit([letter]);
+      return;
+    }
     const selected =
       currentQuestion.type === "single"
         ? current.selected[0] === letter
@@ -490,7 +626,7 @@ function SessionRun({
     onChange({ ...current, selected, message: "" });
   }
 
-  holder.current = { session, question, submit, next, toggle };
+  holder.current = { session, question, instantSingle, submit, next, toggle };
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -533,20 +669,113 @@ function SessionRun({
     question.type === "blank"
       ? session.blanks.some((value) => value.trim().length > 0)
       : session.selected.length > 0;
+  const answersMap = session.answers ?? {};
+  const answeredCount = Object.keys(answersMap).length;
+
+  function handleReviewChange(nextSession: Session) {
+    if (!question) {
+      onChange(nextSession);
+      return;
+    }
+    const existing = answersMap[question.id];
+    const updatedAnswers: Record<string, AnswerSnapshot> = {
+      ...answersMap,
+      [question.id]: snapshotOf(nextSession, Boolean(existing?.committed)),
+    };
+    const updatedLog = existing?.committed ? upsertLog(nextSession.log, question.id, nextSession.finalCorrect) : nextSession.log;
+    onChange({ ...nextSession, answers: updatedAnswers, log: updatedLog });
+  }
 
   return (
     <article className="session">
       <div className="session-top">
-        <p className="kicker">
-          {MODE_LABEL[session.mode]} · {session.index + 1} / {session.ids.length}
-        </p>
-        <button type="button" className="text-button" onClick={onExit}>
-          {session.mode === "single" ? "返回" : "暂存退出"}
+        <button
+          type="button"
+          className="sheet-trigger num"
+          aria-expanded={sheetOpen}
+          onClick={() => setSheetOpen((open) => !open)}
+        >
+          <span>
+            {MODE_LABEL[session.mode]} · {session.index + 1} / {session.ids.length}
+          </span>
+          <span className="sheet-caret" aria-hidden="true">
+            {sheetOpen ? "▴" : "▾"}
+          </span>
         </button>
+
+        <div className="session-top-actions">
+          {question.type === "single" ? (
+            <button
+              type="button"
+              className="mini-toggle"
+              aria-pressed={instantSingle}
+              onClick={onToggleInstantSingle}
+              title="开启后单选题点击选项直接判分"
+            >
+              即判：{instantSingle ? "开" : "关"}
+            </button>
+          ) : null}
+          {session.index > 0 ? (
+            <button type="button" className="text-button subtle-action" onClick={() => goTo(session.index - 1)}>
+              上一题
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              flushCurrent(session, question);
+              onExit();
+            }}
+          >
+            {session.mode === "single" ? "返回" : "暂存退出"}
+          </button>
+        </div>
       </div>
+
+      {sheetOpen ? (
+        <div className="sheet-panel" role="region" aria-label="答题卡">
+          <div className="sheet-panel-head">
+            <span className="num">
+              答题卡 · 已答 {answeredCount} / {session.ids.length}
+            </span>
+            <span className="sheet-legend">
+              <i className="dot is-ok" /> 对
+              <i className="dot is-bad" /> 错
+              <i className="dot" /> 未答
+            </span>
+          </div>
+          <div className="sheet-grid">
+            {session.ids.map((id, idx) => {
+              const snap = answersMap[id];
+              const isCurrent = idx === session.index;
+              const cls = [
+                "sheet-cell",
+                "num",
+                isCurrent ? "is-current" : "",
+                snap ? (snap.finalCorrect ? "is-ok" : "is-bad") : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
+              return (
+                <button
+                  key={`${id}-${idx}`}
+                  type="button"
+                  className={cls}
+                  aria-current={isCurrent ? "step" : undefined}
+                  onClick={() => goTo(idx)}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {session.noteText ? <p className="deck tight">{session.noteText}</p> : null}
       <div className="session-progress" aria-hidden="true">
-        <span style={{ width: `${(session.index / session.ids.length) * 100}%` }} />
+        <span style={{ width: `${((session.index + (session.phase === "review" ? 1 : 0)) / session.ids.length) * 100}%` }} />
       </div>
       <p className="q-meta">
         <span className="type-pill">{TYPE_LABEL[question.type]}</span>
@@ -561,7 +790,7 @@ function SessionRun({
           values={session.blanks}
           disabled={session.phase !== "answer"}
           onChange={(blanks) => onChange({ ...session, blanks, message: "" })}
-          onSubmit={submit}
+          onSubmit={() => submit()}
         />
       ) : (
         <>
@@ -602,7 +831,10 @@ function SessionRun({
               );
             })}
           </div>
-          <p className="key-hint">键盘 {question.options.map((_, index) => letterOf(index)).join(" / ")} 或 1–{question.options.length} 切换，Enter 提交或下一题。</p>
+          <p className="key-hint">
+            键盘 {question.options.map((_, index) => letterOf(index)).join(" / ")} 或 1–{question.options.length}
+            {question.type === "single" && instantSingle ? " 点选即判" : " 切换"}，Enter {session.phase === "review" ? "下一题" : "提交"}。
+          </p>
         </>
       )}
 
@@ -622,22 +854,25 @@ function SessionRun({
       {session.phase === "review" ? (
         <div ref={reviewRef}>
           <ReviewPanel
+            key={question.id}
             session={session}
             question={question}
             customTags={customTags}
-            onChange={onChange}
+            onChange={handleReviewChange}
             onNext={next}
           />
         </div>
       ) : (
         <div className="modal-actions desktop-action-row">
-          <button type="button" className="btn" onClick={submit}>
-            提交
-          </button>
+          {!(question.type === "single" && instantSingle) ? (
+            <button type="button" className="btn" onClick={() => submit()}>
+              提交
+            </button>
+          ) : null}
         </div>
       )}
 
-      {/* Mobile sticky action bar so users never have to scroll down to tap Submit / Next */}
+      {/* Mobile sticky action bar */}
       <div className="session-dock" role="region" aria-label="快捷操作">
         {session.phase === "review" ? (
           <>
@@ -650,10 +885,24 @@ function SessionRun({
                 className="btn-ghost btn-small"
                 onClick={() => reviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
               >
-                看解析
+                解析
               </button>
               <button type="button" className="btn" onClick={next}>
                 {isLast ? "看结果" : "下一题"}
+              </button>
+            </div>
+          </>
+        ) : question.type === "single" && instantSingle ? (
+          <>
+            <span className="dock-status">点选选项直接判分</span>
+            <div className="dock-btns">
+              {session.index > 0 ? (
+                <button type="button" className="btn-ghost btn-small" onClick={() => goTo(session.index - 1)}>
+                  上一题
+                </button>
+              ) : null}
+              <button type="button" className="btn-ghost btn-small" onClick={() => setSheetOpen((open) => !open)}>
+                答题卡
               </button>
             </div>
           </>
@@ -670,7 +919,7 @@ function SessionRun({
                     ? "可多选"
                     : "请选择一项"}
             </span>
-            <button type="button" className="btn" onClick={submit}>
+            <button type="button" className="btn" onClick={() => submit()}>
               提交答案
             </button>
           </>
@@ -775,6 +1024,7 @@ function ReviewPanel({
   onChange: (next: Session) => void;
   onNext: () => void;
 }) {
+  const [noteOpen, setNoteOpen] = useState(() => Boolean(session.note.trim()));
   const accepts = question.accepts ?? question.answer.map((item) => [item]);
   function setFinal(correct: boolean) {
     onChange({
@@ -829,15 +1079,25 @@ function ReviewPanel({
       {!session.finalCorrect ? (
         <ReasonPicker selected={session.reasons} customTags={customTags} onChange={(reasons) => onChange({ ...session, reasons })} />
       ) : null}
-      <label className="field">
-        <span>防踩坑笔记</span>
-        <textarea
-          rows={3}
-          value={session.note}
-          onChange={(event) => onChange({ ...session, note: event.target.value })}
-          placeholder="下次复习时，这则笔记会收在题目旁边。"
-        />
-      </label>
+
+      {noteOpen ? (
+        <label className="field">
+          <span>防踩坑笔记</span>
+          <textarea
+            rows={2}
+            value={session.note}
+            onChange={(event) => onChange({ ...session, note: event.target.value })}
+            placeholder="下次复习时，这则笔记会收在题目旁边。"
+          />
+        </label>
+      ) : (
+        <div className="note-toggle-row">
+          <button type="button" className="text-button subtle-action" onClick={() => setNoteOpen(true)}>
+            + 写条防踩坑笔记
+          </button>
+        </div>
+      )}
+
       <div className="modal-actions desktop-action-row">
         <button type="button" className="btn" onClick={onNext}>
           {session.index + 1 >= session.ids.length ? "看本卷结果" : "下一题"}

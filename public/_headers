@@ -1,2 +1,5 @@
 /pdfjs/*.mjs
   Content-Type: text/javascript
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
