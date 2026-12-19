@@ -629,6 +629,12 @@ function SessionRun({
   holder.current = { session, question, instantSingle, submit, next, toggle };
 
   useEffect(() => {
+    if (!instantSingle || !question || question.type !== "single") return;
+    if (session.phase !== "answer" || session.selected.length === 0) return;
+    holder.current.submit(session.selected);
+  }, [instantSingle, question, session.phase, session.selected]);
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -864,7 +870,7 @@ function SessionRun({
         </div>
       ) : (
         <div className="modal-actions desktop-action-row">
-          {!(question.type === "single" && instantSingle) ? (
+          {!(question.type === "single" && instantSingle && session.selected.length === 0) ? (
             <button type="button" className="btn" onClick={() => submit()}>
               提交
             </button>
@@ -892,7 +898,7 @@ function SessionRun({
               </button>
             </div>
           </>
-        ) : question.type === "single" && instantSingle ? (
+        ) : question.type === "single" && instantSingle && session.selected.length === 0 ? (
           <>
             <span className="dock-status">点选选项直接判分</span>
             <div className="dock-btns">
