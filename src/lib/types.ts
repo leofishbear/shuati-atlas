@@ -41,6 +41,7 @@ export interface QuestionProgress {
   nextReviewAt?: number;
   mastered: boolean;
   masteredAt?: number;
+  starred?: boolean;
   wrongOptions: Record<string, number>;
   wrongBlanks: string[];
   errorReasons: string[];
@@ -58,9 +59,41 @@ export interface Bank {
   questions: Question[];
 }
 
+export interface KnowledgePoint {
+  id: string;
+  title: string;
+  content: string;
+  chapter: string;
+  tags: string[];
+  tip?: string;
+}
+
+export interface KnowledgeDeck {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: number;
+  updatedAt: number;
+  items: KnowledgePoint[];
+}
+
+export type KnowledgeGrade = "again" | "hard" | "good";
+
+export interface KnowledgeProgress {
+  reviews: number;
+  streak: number;
+  lapses: number;
+  level: number;
+  lastReviewAt?: number;
+  nextReviewAt?: number;
+  starred?: boolean;
+  note: string;
+}
+
 export interface Settings {
   masteryThreshold: MasteryThreshold;
   activeBankId: string;
+  activeKnowledgeDeckId?: string;
 }
 
 export interface AppState {
@@ -70,6 +103,9 @@ export interface AppState {
   banks: Bank[];
   /** `${bankId}:${questionId}` */
   progress: Record<string, QuestionProgress>;
+  knowledgeDecks: KnowledgeDeck[];
+  /** `${deckId}:${itemId}` */
+  knowledgeProgress: Record<string, KnowledgeProgress>;
   settings: Settings;
   customReasonTags: string[];
 }
@@ -90,10 +126,15 @@ export interface BankStats {
 export const PRESET_REASONS = ["概念混淆", "审题粗心", "记忆模糊", "关键词漏写", "逻辑失误"] as const;
 
 export const REVIEW_LADDER_DAYS = [1, 3, 7, 15] as const;
+export const KNOWLEDGE_LADDER_DAYS = [1, 2, 4, 7, 15, 30] as const;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function progressKey(bankId: string, questionId: string): string {
   return `${bankId}:${questionId}`;
+}
+
+export function knowledgeKey(deckId: string, itemId: string): string {
+  return `${deckId}:${itemId}`;
 }
 
 export function emptyProgress(): QuestionProgress {
@@ -108,6 +149,16 @@ export function emptyProgress(): QuestionProgress {
     errorReasons: [],
     note: "",
     history: [],
+  };
+}
+
+export function emptyKnowledgeProgress(): KnowledgeProgress {
+  return {
+    reviews: 0,
+    streak: 0,
+    lapses: 0,
+    level: 0,
+    note: "",
   };
 }
 

@@ -36,6 +36,8 @@ assert.equal(stripped?.banks[0]?.id, "mine");
 assert.equal(stripped?.settings.activeBankId, "mine");
 assert.equal(stripped?.progress["sample-public-health:q"], undefined);
 assert.equal(stripped?.progress["mine:q2"]?.attempts, 2);
+assert.deepEqual(stripped?.knowledgeDecks, []);
+assert.equal(sanitizeState({ banks: [], progress: {}, settings: {} })?.banks.length, 0);
 
 assert.equal(normalizeAnswer("  Ａ　"), "a");
 assert.equal(normalizeAnswer("西。"), "西");
