@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { formatPercent } from "@/lib/format";
+import { saveCustomQueue } from "@/lib/sessionStore";
 import { accuracyTrend, bankStats, blankSlips, buildDrill, reasonBreakdown, weakGroups } from "@/lib/stats";
 import { useAtlas } from "./AtlasProvider";
 
 export function DiagnosticsView() {
+  const router = useRouter();
   const { ready, state, activeBank, now } = useAtlas();
   if (!ready || !state) {
     return (
@@ -42,12 +45,23 @@ export function DiagnosticsView() {
   const maxAttempts = Math.max(1, ...trend.map((day) => day.attempts));
   const maxReason = Math.max(1, ...reasons.map((item) => item.questions));
 
+  function drillGroup(kind: "chapter" | "tag", name: string) {
+    if (!activeBank) return;
+    const ids = activeBank.questions
+      .filter((question) => (kind === "chapter" ? question.chapter === name : question.tags.includes(name)))
+      .map((question) => question.id);
+    if (ids.length === 0) return;
+    const label = kind === "chapter" ? `薄弱章节：${name}` : `薄弱考点：#${name}`;
+    saveCustomQueue(activeBank.id, ids, `${label}，共 ${ids.length} 题。`);
+    router.push("/practice?mode=custom&autostart=1");
+  }
+
   return (
     <>
       <header className="page-head">
         <p className="kicker">{activeBank.name}</p>
         <h1>薄弱诊断</h1>
-        <p className="deck">正确率、容易错的章节和考点、反复出现的错因，以及填空里写错过的词。诊断只根据这台浏览器里的作答。</p>
+        <p className="deck">点击任意薄弱章节或考点，可直接组卷突击练习。</p>
       </header>
 
       <section className="stat-grid" aria-label="总览">
@@ -94,8 +108,18 @@ export function DiagnosticsView() {
       </section>
 
       <div className="diag-grid">
-        <RateList title="薄弱章节" rows={chapters} empty="还没有按章节累计的作答。" />
-        <RateList title="薄弱考点" rows={tags} empty="考点上的错次还不够排成一列。" />
+        <RateList
+          title="薄弱章节"
+          rows={chapters}
+          empty="还没有按章节累计的作答。"
+          onDrill={(name) => drillGroup("chapter", name)}
+        />
+        <RateList
+          title="薄弱考点"
+          rows={tags}
+          empty="考点上的错次还不够排成一列。"
+          onDrill={(name) => drillGroup("tag", name)}
+        />
       </div>
 
       <section className="panel">
@@ -156,10 +180,12 @@ function RateList({
   title,
   rows,
   empty,
+  onDrill,
 }: {
   title: string;
   rows: Array<{ name: string; attempts: number; wrong: number; rate: number }>;
   empty: string;
+  onDrill: (name: string) => void;
 }) {
   const ranked = [...rows].sort((a, b) => b.rate - a.rate || b.wrong - a.wrong).slice(0, 6);
   return (
@@ -172,7 +198,12 @@ function RateList({
           {ranked.map((row) => (
             <li key={row.name}>
               <span>{row.name}</span>
-              <b className="num">{formatPercent(row.rate)}</b>
+              <span className="rate-right">
+                <b className="num">{formatPercent(row.rate)}</b>
+                <button type="button" className="text-button subtle-action" onClick={() => onDrill(row.name)}>
+                  去练 →
+                </button>
+              </span>
               <small>
                 错 {row.wrong} / 作答 {row.attempts}
               </small>

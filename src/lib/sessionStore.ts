@@ -1,4 +1,4 @@
-export type PracticeMode = "sequential" | "unseen" | "random" | "focus" | "mistakes" | "drill" | "custom" | "single";
+export type PracticeMode = "sequential" | "unseen" | "starred" | "random" | "focus" | "mistakes" | "drill" | "custom" | "single";
 
 export interface AnswerSnapshot {
   selected: string[];
@@ -27,6 +27,7 @@ export interface PracticeSession {
   note: string;
   log: Array<{ id: string; correct: boolean }>;
   answers?: Record<string, AnswerSnapshot>;
+  optionOrders?: Record<string, number[]>;
   message: string;
   noteText: string;
 }
@@ -46,6 +47,7 @@ interface CustomQueueEntry {
 
 const STORAGE_KEY = "shuati-atlas:resume:v1";
 const INSTANT_SINGLE_KEY = "shuati-atlas:instant-single:v1";
+const SHUFFLE_OPTIONS_KEY = "shuati-atlas:shuffle-options:v1";
 const CUSTOM_QUEUE_KEY = "shuati-atlas:custom-queue:v1";
 
 function readAll(): Record<string, SavedSessionEntry> {
@@ -93,6 +95,7 @@ export function loadSavedSession(bankId: string, validIds?: Set<string>): SavedS
       ids: filteredIds,
       index: Math.max(0, nextIndex),
       answers: session.answers ?? {},
+      optionOrders: session.optionOrders ?? {},
     },
   };
 }
@@ -136,6 +139,24 @@ export function saveInstantSingle(enabled: boolean): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(INSTANT_SINGLE_KEY, enabled ? "1" : "0");
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function loadShuffleOptions(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(SHUFFLE_OPTIONS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveShuffleOptions(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SHUFFLE_OPTIONS_KEY, enabled ? "1" : "0");
   } catch {
     // Ignore storage errors.
   }
