@@ -1,3 +1,4 @@
+import { createHistologyKnowledgeDeck, HISTOLOGY_DECK_ID } from "./sampleKnowledge";
 import { applyGrade, type GradeInput } from "./srs";
 import {
   DAY_MS,
@@ -25,15 +26,15 @@ function isBundledSample(bank: { id: string; sample?: boolean }): boolean {
 }
 
 export function createInitialState(now = Date.now()): AppState {
-  void now;
+  const histologyDeck = createHistologyKnowledgeDeck(now);
   return {
     version: STATE_VERSION,
     revision: 0,
     banks: [],
     progress: {},
-    knowledgeDecks: [],
+    knowledgeDecks: [histologyDeck],
     knowledgeProgress: {},
-    settings: { masteryThreshold: 2, activeBankId: "" },
+    settings: { masteryThreshold: 2, activeBankId: "", activeKnowledgeDeckId: histologyDeck.id },
     customReasonTags: [],
   };
 }
@@ -240,10 +241,13 @@ export function sanitizeState(raw: unknown): AppState | null {
   const threshold = settings?.masteryThreshold === 3 ? 3 : 2;
   const requested = asString(settings?.activeBankId);
   const activeBankId = ownBanks.some((bank) => bank.id === requested) ? requested : (ownBanks[0]?.id ?? "");
+  if (!knowledgeDecks.some((d) => d.id === HISTOLOGY_DECK_ID)) {
+    knowledgeDecks.unshift(createHistologyKnowledgeDeck(Date.now()));
+  }
   const requestedDeck = asString(settings?.activeKnowledgeDeckId);
   const activeKnowledgeDeckId = knowledgeDecks.some((d) => d.id === requestedDeck)
     ? requestedDeck
-    : (knowledgeDecks[0]?.id ?? undefined);
+    : HISTOLOGY_DECK_ID;
   return {
     version: STATE_VERSION,
     revision: typeof obj.revision === "number" && Number.isFinite(obj.revision) ? obj.revision : 0,

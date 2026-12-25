@@ -10,6 +10,8 @@ import { chooseSnapshot } from "../src/lib/storage";
 import { DAY_MS, progressKey, type Question } from "../src/lib/types";
 
 assert.equal(createInitialState(0).banks.length, 0);
+assert.equal(createInitialState(0).knowledgeDecks[0]?.id, "kdeck-histology-b");
+assert.equal(createInitialState(0).knowledgeDecks[0]?.items.length, 59);
 const stripped = sanitizeState({
   banks: [
     {
@@ -36,8 +38,10 @@ assert.equal(stripped?.banks[0]?.id, "mine");
 assert.equal(stripped?.settings.activeBankId, "mine");
 assert.equal(stripped?.progress["sample-public-health:q"], undefined);
 assert.equal(stripped?.progress["mine:q2"]?.attempts, 2);
-assert.deepEqual(stripped?.knowledgeDecks, []);
+assert.equal(stripped?.knowledgeDecks[0]?.id, "kdeck-histology-b");
+assert.equal(stripped?.knowledgeDecks[0]?.items.length, 59);
 assert.equal(sanitizeState({ banks: [], progress: {}, settings: {} })?.banks.length, 0);
+assert.equal(sanitizeState({ banks: [], progress: {}, settings: {} })?.knowledgeDecks[0]?.items.length, 59);
 
 assert.equal(normalizeAnswer("  Ａ　"), "a");
 assert.equal(normalizeAnswer("西。"), "西");
