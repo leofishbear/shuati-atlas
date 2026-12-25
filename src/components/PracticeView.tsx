@@ -14,8 +14,10 @@ import {
   loadCustomQueue,
   loadInstantSingle,
   loadSavedSession,
+  loadShuffleOptions,
   saveActiveSession,
   saveInstantSingle,
+  saveShuffleOptions,
   type AnswerSnapshot,
   type PracticeMode as Mode,
   type PracticeSession as Session,
@@ -28,16 +30,17 @@ import { progressKey } from "@/lib/types";
 const MODE_LABEL: Record<Mode, string> = {
   sequential: "顺序刷题",
   unseen: "只刷未刷",
+  starred: "只刷收藏",
   random: "随机刷题",
   focus: "专项突破",
   mistakes: "错题重刷",
   drill: "今日纠错卷",
-  custom: "筛选错题重刷",
+  custom: "专项筛选卷",
   single: "单题练习",
 };
 
-function shuffle(ids: string[]): string[] {
-  const next = [...ids];
+function shuffle<T>(items: T[]): T[] {
+  const next = [...items];
   for (let index = next.length - 1; index > 0; index -= 1) {
     const swap = Math.floor(Math.random() * (index + 1));
     const current = next[index]!;
@@ -47,12 +50,24 @@ function shuffle(ids: string[]): string[] {
   return next;
 }
 
+function buildOptionOrders(ids: string[], byId: Map<string, Question>, enabled: boolean): Record<string, number[]> {
+  if (!enabled) return {};
+  const orders: Record<string, number[]> = {};
+  for (const id of ids) {
+    const q = byId.get(id);
+    if (!q || q.type === "blank" || q.options.length < 2) continue;
+    orders[id] = shuffle(q.options.map((_, i) => i));
+  }
+  return orders;
+}
+
 export function PracticeView() {
   const params = useSearchParams();
   const { ready, state, activeBank, now, actions } = useAtlas();
   const [session, setSession] = useState<Session | null>(null);
   const [savedEntry, setSavedEntry] = useState<SavedSessionEntry | null>(null);
   const [instantSingle, setInstantSingle] = useState(true);
+  const [shuffleOptions, setShuffleOptions] = useState(false);
   const [focusType, setFocusType] = useState<QuestionType | "all">("all");
   const [focusChapter, setFocusChapter] = useState("");
   const [focusTag, setFocusTag] = useState("");
@@ -67,6 +82,7 @@ export function PracticeView() {
 
   useEffect(() => {
     setInstantSingle(loadInstantSingle());
+    setShuffleOptions(loadShuffleOptions());
   }, []);
 
   function toggleInstantSingle() {
@@ -77,15 +93,24 @@ export function PracticeView() {
     });
   }
 
-  const unseenCount = useMemo(() => {
-    if (!activeBank || !state) return 0;
-    let count = 0;
+  function toggleShuffleOptions() {
+    setShuffleOptions((prev) => {
+      const next = !prev;
+      saveShuffleOptions(next);
+      return next;
+    });
+  }
+
+  const { unseenCount, starredCount } = useMemo(() => {
+    if (!activeBank || !state) return { unseenCount: 0, starredCount: 0 };
+    let unseen = 0;
+    let starred = 0;
     for (const question of activeBank.questions) {
-      if (masteryStatus(state.progress[progressKey(activeBank.id, question.id)], now) === "new") {
-        count += 1;
-      }
+      const rec = state.progress[progressKey(activeBank.id, question.id)];
+      if (masteryStatus(rec, now) === "new") unseen += 1;
+      if (rec?.starred) starred += 1;
     }
-    return count;
+    return { unseenCount: unseen, starredCount: starred };
   }, [activeBank, state, now]);
 
   useEffect(() => {
@@ -119,12 +144,15 @@ export function PracticeView() {
     if (mode === "custom") {
       const custom = loadCustomQueue(activeBank.id);
       const ids = (custom?.ids ?? []).filter((id) => validIds.has(id));
-      if (ids.length === 0) return { ids: [], note: "未找到筛选错题队列，请从错题本重新发起。" };
+      if (ids.length === 0) return { ids: [], note: "未找到筛选队列，请从错题本或诊断页重新发起。" };
       return { ids, note: custom?.note ?? "" };
     }
     let pool = questions;
     if (mode === "unseen") {
       pool = questions.filter((question) => masteryStatus(state.progress[progressKey(activeBank.id, question.id)], now) === "new");
+    }
+    if (mode === "starred") {
+      pool = questions.filter((question) => Boolean(state.progress[progressKey(activeBank.id, question.id)]?.starred));
     }
     if (mode === "focus") {
       pool = questions.filter((question) => {
@@ -150,9 +178,11 @@ export function PracticeView() {
         note:
           mode === "unseen"
             ? "当前题库里的题目都已经刷过了。"
-            : mode === "mistakes"
-              ? "当前题库没有活跃错题。"
-              : "这个范围里没有题目。",
+            : mode === "starred"
+              ? "当前题库还没有收藏的重点题。"
+              : mode === "mistakes"
+                ? "当前题库没有活跃错题。"
+                : "这个范围里没有题目。",
       };
     }
     return { ids, note: "" };
@@ -167,6 +197,7 @@ export function PracticeView() {
     }
     const first = byId.get(built.ids[0] ?? "");
     const record = first && activeBank ? state?.progress[progressKey(activeBank.id, first.id)] : undefined;
+    const useShuffle = loadShuffleOptions();
     setSetupMessage(built.note);
     setSession({
       mode,
@@ -182,6 +213,7 @@ export function PracticeView() {
       note: record?.note ?? "",
       log: [],
       answers: {},
+      optionOrders: buildOptionOrders(built.ids, byId, useShuffle),
       message: "",
       noteText: built.note,
     });
@@ -235,7 +267,7 @@ export function PracticeView() {
       <div className="loading-copy">
         <p className="kicker">练习</p>
         <h1>刷题</h1>
-        <p className="deck">正在准备试卷。</p>
+        <p className="deck">正在准备试卷…</p>
       </div>
     );
   }
@@ -266,8 +298,8 @@ export function PracticeView() {
           <h1>{session?.phase === "summary" ? "这一卷做完了" : "刷题"}</h1>
           <p className="deck">
             {session?.phase === "summary"
-              ? "下面是这一卷的对错。错题已经写进错题本，并按 1 天、3 天、7 天、15 天安排复习。"
-              : "顺序、随机、专项、错题和今日纠错卷。中途退出会自动记住进度，下次回来可直接接着刷。"}
+              ? "错题已自动收进错题本，并按 1 / 3 / 7 / 15 天安排复习。"
+              : "中途退出会自动记住进度，手机端支持判分后左滑下一题、右滑回看上一题。"}
           </p>
         </header>
       ) : null}
@@ -305,6 +337,7 @@ export function PracticeView() {
           now={now}
           instantSingle={instantSingle}
           onToggleInstantSingle={toggleInstantSingle}
+          onToggleStar={(questionId) => actions.toggleStar(activeBank.id, questionId)}
           onChange={(next) => setSession(next)}
           onCommit={(current, question) => {
             actions.commitReview({
@@ -326,15 +359,6 @@ export function PracticeView() {
         />
       ) : null}
 
-      {!session && questions.length === 0 ? (
-        <p className="callout">
-          这个题库还是空的。
-          <Link className="text-link" href="/import">
-            去导入
-          </Link>
-        </p>
-      ) : null}
-
       {!session ? (
         <section className="mode-grid">
           {(
@@ -342,9 +366,10 @@ export function PracticeView() {
               ["unseen", unseenCount > 0 ? `还有 ${unseenCount} 题从未刷过，按顺序刷完。` : "当前题库的题目已全部刷过。"],
               ["sequential", "按目录顺序做完当前题库。"],
               ["random", "打乱之后抽一批练习。"],
-              ["focus", "按章节、考点或题型收窄范围。"],
+              ["starred", starredCount > 0 ? `集中重刷已标星收藏的 ${starredCount} 道重点题。` : "还没有标星收藏的重点题。"],
               ["mistakes", "只重刷还没攻克的错题。"],
               ["drill", "把到期题、错题和薄弱考点加权成一卷。"],
+              ["focus", "按下方章节、考点或题型收窄范围。"],
             ] as const
           ).map(([mode, desc]) => (
             <button key={mode} type="button" className="mode-card" onClick={() => begin(mode, null)}>
@@ -361,14 +386,24 @@ export function PracticeView() {
         <div className="panel focus-panel">
           <div className="panel-head-row">
             <h2>专项与偏好</h2>
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={instantSingle}
-              onClick={toggleInstantSingle}
-            >
-              单选点选即判：{instantSingle ? "开" : "关"}
-            </button>
+            <div className="pref-chips">
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={instantSingle}
+                onClick={toggleInstantSingle}
+              >
+                单选即判：{instantSingle ? "开" : "关"}
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={shuffleOptions}
+                onClick={toggleShuffleOptions}
+              >
+                打乱选项：{shuffleOptions ? "开" : "关"}
+              </button>
+            </div>
           </div>
           <div className="split-fields">
             <label className="field">
@@ -439,6 +474,7 @@ function SessionRun({
   now,
   instantSingle,
   onToggleInstantSingle,
+  onToggleStar,
   onChange,
   onCommit,
   onUpdateMeta,
@@ -451,6 +487,7 @@ function SessionRun({
   now: number;
   instantSingle: boolean;
   onToggleInstantSingle: () => void;
+  onToggleStar: (questionId: string) => void;
   onChange: (next: Session) => void;
   onCommit: (session: Session, question: Question) => void;
   onUpdateMeta: (questionId: string, patch: { reasons?: string[]; note?: string }) => void;
@@ -459,14 +496,31 @@ function SessionRun({
   const { state } = useAtlas();
   const [sheetOpen, setSheetOpen] = useState(false);
   const reviewRef = useRef<HTMLDivElement | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const holder = useRef({
     session,
     question,
     instantSingle,
+    displayOrder: [] as number[],
     submit: (_overrideSelected?: string[]) => {},
     next: () => {},
-    toggle: (_letter: string) => {},
+    goTo: (_idx: number) => {},
+    toggle: (_origLetter: string) => {},
   });
+
+  // Compute display order for options (supports shuffled options while storing original letters)
+  const displayOrder = useMemo(() => {
+    if (!question || question.type === "blank") return [];
+    const custom = session.optionOrders?.[question.id];
+    if (custom && custom.length === question.options.length) return custom;
+    return question.options.map((_, i) => i);
+  }, [question, session.optionOrders]);
+
+  function origToDisplayLetter(origLetter: string): string {
+    const origIdx = origLetter.charCodeAt(0) - 65;
+    const pos = displayOrder.indexOf(origIdx);
+    return pos >= 0 ? letterOf(pos) : origLetter;
+  }
 
   function snapshotOf(current: Session, committed: boolean): AnswerSnapshot {
     return {
@@ -597,9 +651,9 @@ function SessionRun({
     const current = holder.current.session;
     const currentQuestion = holder.current.question;
     if (!currentQuestion || current.phase !== "review") return;
+    const { answers, log } = flushCurrent(current, currentQuestion);
     const index = current.index + 1;
     if (index >= current.ids.length) {
-      const { answers, log } = flushCurrent(current, currentQuestion);
       onChange({ ...current, phase: "summary", log, answers, message: "" });
       if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
       return;
@@ -607,32 +661,26 @@ function SessionRun({
     goTo(index);
   }
 
-  function toggle(letter: string) {
+  function toggle(origLetter: string) {
     const current = holder.current.session;
     const currentQuestion = holder.current.question;
     if (!currentQuestion || current.phase !== "answer" || currentQuestion.type === "blank") return;
     if (currentQuestion.type === "single" && holder.current.instantSingle) {
-      submit([letter]);
+      submit([origLetter]);
       return;
     }
     const selected =
       currentQuestion.type === "single"
-        ? current.selected[0] === letter
+        ? current.selected[0] === origLetter
           ? []
-          : [letter]
-        : current.selected.includes(letter)
-          ? current.selected.filter((item) => item !== letter)
-          : [...current.selected, letter];
+          : [origLetter]
+        : current.selected.includes(origLetter)
+          ? current.selected.filter((item) => item !== origLetter)
+          : [...current.selected, origLetter];
     onChange({ ...current, selected, message: "" });
   }
 
-  holder.current = { session, question, instantSingle, submit, next, toggle };
-
-  useEffect(() => {
-    if (!instantSingle || !question || question.type !== "single") return;
-    if (session.phase !== "answer" || session.selected.length === 0) return;
-    holder.current.submit(session.selected);
-  }, [instantSingle, question, session.phase, session.selected]);
+  holder.current = { session, question, instantSingle, displayOrder, submit, next, goTo, toggle };
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -650,14 +698,13 @@ function SessionRun({
       const currentQuestion = holder.current.question;
       if (!currentQuestion || currentQuestion.type === "blank") return;
       const key = event.key.toUpperCase();
-      let letter = "";
-      if (/^[A-H]$/.test(key)) letter = key;
-      if (/^[1-8]$/.test(event.key)) letter = letterOf(Number(event.key) - 1);
-      if (!letter) return;
-      const index = letter.charCodeAt(0) - 65;
-      if (index >= currentQuestion.options.length) return;
+      let displayIdx = -1;
+      if (/^[A-H]$/.test(key)) displayIdx = key.charCodeAt(0) - 65;
+      if (/^[1-8]$/.test(event.key)) displayIdx = Number(event.key) - 1;
+      if (displayIdx < 0 || displayIdx >= holder.current.displayOrder.length) return;
+      const origIdx = holder.current.displayOrder[displayIdx]!;
       event.preventDefault();
-      holder.current.toggle(letter);
+      holder.current.toggle(letterOf(origIdx));
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -669,6 +716,7 @@ function SessionRun({
 
   const record = state?.progress[progressKey(bankId, question.id)];
   const status = masteryStatus(record, now);
+  const starred = Boolean(record?.starred);
   const showNote = Boolean(record?.note) && (status === "wrong" || status === "due" || session.mode === "mistakes" || session.mode === "drill");
   const isLast = session.index + 1 >= session.ids.length;
   const canSubmit =
@@ -677,6 +725,8 @@ function SessionRun({
       : session.selected.length > 0;
   const answersMap = session.answers ?? {};
   const answeredCount = Object.keys(answersMap).length;
+  const displayAnswers = question.answer.map(origToDisplayLetter).sort();
+  const displaySelected = session.selected.map(origToDisplayLetter).sort();
 
   function handleReviewChange(nextSession: Session) {
     if (!question) {
@@ -692,8 +742,35 @@ function SessionRun({
     onChange({ ...nextSession, answers: updatedAnswers, log: updatedLog });
   }
 
+  function handleTouchStart(event: React.TouchEvent<HTMLElement>) {
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
+      touchStartRef.current = null;
+      return;
+    }
+    const t = event.touches[0];
+    if (!t) return;
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+  }
+
+  function handleTouchEnd(event: React.TouchEvent<HTMLElement>) {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start) return;
+    const t = event.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    if (dx < 0 && session.phase === "review") {
+      next();
+    } else if (dx > 0 && session.index > 0) {
+      goTo(session.index - 1);
+    }
+  }
+
   return (
-    <article className="session">
+    <article className="session" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
       <div className="session-top">
         <button
           type="button"
@@ -710,6 +787,18 @@ function SessionRun({
         </button>
 
         <div className="session-top-actions">
+          <button
+            type="button"
+            className={starred ? "star-btn is-starred" : "star-btn"}
+            aria-pressed={starred}
+            aria-label={starred ? "取消收藏" : "标星收藏"}
+            title={starred ? "取消收藏" : "标星收藏"}
+            onClick={() => onToggleStar(question.id)}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill={starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polygon points="12 2.8 14.9 8.7 21.4 9.6 16.7 14.2 17.8 20.6 12 17.5 6.2 20.6 7.3 14.2 2.6 9.6 9.1 8.7 12 2.8" />
+            </svg>
+          </button>
           {question.type === "single" ? (
             <button
               type="button"
@@ -802,10 +891,12 @@ function SessionRun({
         <>
           <h1 className="question-stem">{question.stem}</h1>
           <div className="option-list" role={question.type === "single" ? "radiogroup" : "group"} aria-label="选项">
-            {question.options.map((option, index) => {
-              const letter = letterOf(index);
-              const picked = session.selected.includes(letter);
-              const isAnswer = question.answer.includes(letter);
+            {displayOrder.map((origIndex, displayIndex) => {
+              const displayLetter = letterOf(displayIndex);
+              const origLetter = letterOf(origIndex);
+              const option = question.options[origIndex] ?? "";
+              const picked = session.selected.includes(origLetter);
+              const isAnswer = question.answer.includes(origLetter);
               const reviewed = session.phase === "review";
               const className = [
                 "option",
@@ -817,20 +908,20 @@ function SessionRun({
                 .join(" ");
               return (
                 <button
-                  key={letter}
+                  key={`${question.id}-${origLetter}`}
                   type="button"
                   className={className}
                   aria-pressed={picked}
                   disabled={reviewed}
-                  onClick={() => toggle(letter)}
+                  onClick={() => toggle(origLetter)}
                 >
-                  <span className="option-letter">{letter}</span>
+                  <span className="option-letter">{displayLetter}</span>
                   <span>
                     {option}
                     {reviewed && picked && !isAnswer ? <small className="option-flag">你的选择 · 不正确</small> : null}
                     {reviewed && isAnswer ? <small className="option-flag ok">正确答案</small> : null}
-                    {reviewed && question.distractors?.[letter] && (!isAnswer || picked) ? (
-                      <small className="option-note">{question.distractors[letter]}</small>
+                    {reviewed && question.distractors?.[origLetter] && (!isAnswer || picked) ? (
+                      <small className="option-note">{question.distractors[origLetter]}</small>
                     ) : null}
                   </span>
                 </button>
@@ -838,7 +929,7 @@ function SessionRun({
             })}
           </div>
           <p className="key-hint">
-            键盘 {question.options.map((_, index) => letterOf(index)).join(" / ")} 或 1–{question.options.length}
+            键盘 {displayOrder.map((_, index) => letterOf(index)).join(" / ")} 或 1–{displayOrder.length}
             {question.type === "single" && instantSingle ? " 点选即判" : " 切换"}，Enter {session.phase === "review" ? "下一题" : "提交"}。
           </p>
         </>
@@ -863,6 +954,8 @@ function SessionRun({
             key={question.id}
             session={session}
             question={question}
+            displayAnswers={displayAnswers}
+            displaySelected={displaySelected}
             customTags={customTags}
             onChange={handleReviewChange}
             onNext={next}
@@ -870,7 +963,7 @@ function SessionRun({
         </div>
       ) : (
         <div className="modal-actions desktop-action-row">
-          {!(question.type === "single" && instantSingle && session.selected.length === 0) ? (
+          {!(question.type === "single" && instantSingle) ? (
             <button type="button" className="btn" onClick={() => submit()}>
               提交
             </button>
@@ -883,7 +976,7 @@ function SessionRun({
         {session.phase === "review" ? (
           <>
             <span className={session.finalCorrect ? "dock-status is-ok" : "dock-status is-bad"}>
-              {session.finalCorrect ? "答对了" : question.type === "blank" ? "记为错题" : `答案 ${question.answer.join("、")}`}
+              {session.finalCorrect ? "答对了" : question.type === "blank" ? "记为错题" : `答案 ${displayAnswers.join("、")}`}
             </span>
             <div className="dock-btns">
               <button
@@ -898,7 +991,7 @@ function SessionRun({
               </button>
             </div>
           </>
-        ) : question.type === "single" && instantSingle && session.selected.length === 0 ? (
+        ) : question.type === "single" && instantSingle ? (
           <>
             <span className="dock-status">点选选项直接判分</span>
             <div className="dock-btns">
@@ -919,8 +1012,8 @@ function SessionRun({
                 ? canSubmit
                   ? "已填写"
                   : "请填写答案"
-                : session.selected.length > 0
-                  ? `已选 ${session.selected.slice().sort().join("、")}`
+                : displaySelected.length > 0
+                  ? `已选 ${displaySelected.join("、")}`
                   : question.type === "multiple"
                     ? "可多选"
                     : "请选择一项"}
@@ -1020,12 +1113,16 @@ function BlankStem({
 function ReviewPanel({
   session,
   question,
+  displayAnswers,
+  displaySelected,
   customTags,
   onChange,
   onNext,
 }: {
   session: Session;
   question: Question;
+  displayAnswers: string[];
+  displaySelected: string[];
   customTags: string[];
   onChange: (next: Session) => void;
   onNext: () => void;
@@ -1072,8 +1169,8 @@ function ReviewPanel({
         </>
       ) : (
         <p>
-          正确答案：{question.answer.join("、")}
-          {session.selected.length > 0 ? ` · 你选了 ${session.selected.slice().sort().join("、")}` : ""}
+          正确答案：{displayAnswers.join("、")}
+          {displaySelected.length > 0 ? ` · 你选了 ${displaySelected.join("、")}` : ""}
         </p>
       )}
       {question.explanation ? (

@@ -7,9 +7,16 @@ import { applyGrade } from "../src/lib/srs";
 import { buildDrill, masteryStatus } from "../src/lib/stats";
 import { commitReview, createBank, createInitialState, sanitizeState, setMasteryThreshold, upsertQuestion } from "../src/lib/state";
 import { chooseSnapshot } from "../src/lib/storage";
+import { HISTOLOGY_DECK_ID } from "../src/lib/sampleKnowledge";
 import { DAY_MS, progressKey, type Question } from "../src/lib/types";
 
-assert.equal(createInitialState(0).banks.length, 0);
+const initial = createInitialState(0);
+assert.equal(initial.banks.length, 0);
+assert.equal(initial.knowledgeDecks.length, 1);
+assert.equal(initial.knowledgeDecks[0]?.id, HISTOLOGY_DECK_ID);
+assert.equal(initial.knowledgeDecks[0]?.items.length, 59);
+assert.equal(new Set(initial.knowledgeDecks[0]?.items.map((item) => item.chapter)).size, 14);
+assert.ok(initial.knowledgeDecks[0]?.items.every((item) => item.content.includes("{{")));
 const stripped = sanitizeState({
   banks: [
     {
@@ -36,6 +43,16 @@ assert.equal(stripped?.banks[0]?.id, "mine");
 assert.equal(stripped?.settings.activeBankId, "mine");
 assert.equal(stripped?.progress["sample-public-health:q"], undefined);
 assert.equal(stripped?.progress["mine:q2"]?.attempts, 2);
+assert.equal(stripped?.knowledgeDecks[0]?.id, HISTOLOGY_DECK_ID);
+assert.equal(stripped?.knowledgeDecks[0]?.items.length, 59);
+
+const emptyOwn = sanitizeState({
+  banks: [],
+  progress: {},
+  settings: { masteryThreshold: 2, activeBankId: "" },
+});
+assert.equal(emptyOwn?.banks.length, 0);
+assert.equal(emptyOwn?.knowledgeDecks[0]?.items.length, 59);
 
 assert.equal(normalizeAnswer("  Ａ　"), "a");
 assert.equal(normalizeAnswer("西。"), "西");

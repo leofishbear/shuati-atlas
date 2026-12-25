@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { serializeBackup } from "@/lib/backup";
-import { downloadText, TYPE_LABEL } from "@/lib/format";
+import { decodeSyncCode, encodeSyncCode, isSyncCode, serializeBackup } from "@/lib/backup";
+import { downloadText, letterOf, TYPE_LABEL } from "@/lib/format";
 import {
   CSV_TEMPLATE,
   JSON_TEMPLATE,
@@ -14,18 +14,78 @@ import {
   revalidateDraft,
   type ImportDraft,
 } from "@/lib/parse";
-import type { Question, QuestionType } from "@/lib/types";
+import type { Bank, Question, QuestionProgress, QuestionType } from "@/lib/types";
 import { extractPdfText } from "@/lib/pdf";
-import { uid } from "@/lib/types";
+import { isActiveMistake } from "@/lib/stats";
+import { progressKey, uid } from "@/lib/types";
 import { useAtlas } from "./AtlasProvider";
 
 type Hint = "auto" | "json" | "csv" | "text";
 
+function buildMistakesMarkdown(bank: Bank, progress: Record<string, QuestionProgress>): string {
+  const items = bank.questions
+    .map((question) => ({ question, record: progress[progressKey(bank.id, question.id)] }))
+    .filter(({ record }) => isActiveMistake(record));
+
+  const lines: string[] = [
+    `# ${bank.name} · 错题本`,
+    "",
+    `导出日期：${new Date().toISOString().slice(0, 10)} · 共 ${items.length} 题`,
+    "",
+  ];
+
+  items.forEach(({ question, record }, idx) => {
+    lines.push(`## ${idx + 1}. ${question.stem}`);
+    lines.push("");
+    const meta = [
+      TYPE_LABEL[question.type],
+      question.chapter,
+      question.tags.map((t) => `#${t}`).join(" "),
+      `错 ${record?.errorCount ?? 0} 次`,
+    ].filter(Boolean);
+    lines.push(`> ${meta.join(" · ")}`);
+    lines.push("");
+
+    if (question.type !== "blank" && question.options.length > 0) {
+      question.options.forEach((opt, i) => {
+        lines.push(`- ${letterOf(i)}. ${opt}`);
+      });
+      lines.push("");
+      lines.push(`**答案**：${question.answer.join("、")}`);
+    } else {
+      const std = (question.accepts ?? question.answer.map((a) => [a]))
+        .map((list, i) => `第 ${i + 1} 空：${list.join(" / ")}`)
+        .join("；");
+      lines.push(`**答案**：${std}`);
+    }
+
+    if (question.explanation) {
+      lines.push("");
+      lines.push(`**解析**：${question.explanation}`);
+    }
+    if (record?.errorReasons && record.errorReasons.length > 0) {
+      lines.push("");
+      lines.push(`**错因**：${record.errorReasons.join("、")}`);
+    }
+    if (record?.note) {
+      lines.push("");
+      lines.push(`**防踩坑笔记**：${record.note}`);
+    }
+    lines.push("");
+  });
+
+  return lines.join("\n");
+}
+
 export function ImportView() {
   const router = useRouter();
-  const { ready, state, activeBank, actions } = useAtlas();
+  const { ready, state, activeBank, cloudSync, actions } = useAtlas();
   const [hint, setHint] = useState<Hint>("auto");
   const [raw, setRaw] = useState("");
+  const [cloudKeyInput, setCloudKeyInput] = useState("");
+  const [showCloudKey, setShowCloudKey] = useState(false);
+  const [syncInput, setSyncInput] = useState("");
+  const [syncNotice, setSyncNotice] = useState("");
   const [drafts, setDrafts] = useState<ImportDraft[] | null>(null);
   const [fileWarnings, setFileWarnings] = useState<string[]>([]);
   const [formatLabel, setFormatLabel] = useState("");
@@ -35,6 +95,12 @@ export function ImportView() {
   const [message, setMessage] = useState("");
   const [over, setOver] = useState(false);
   const [reading, setReading] = useState(false);
+
+  useEffect(() => {
+    if (cloudSync.syncKey && !cloudKeyInput) {
+      setCloudKeyInput(cloudSync.syncKey);
+    }
+  }, [cloudSync.syncKey, cloudKeyInput]);
 
   const counts = useMemo(() => {
     const tally = { single: 0, multiple: 0, blank: 0, included: 0 };
@@ -55,9 +121,21 @@ export function ImportView() {
     );
   }
 
-  function applyText(text: string, nextHint: Hint, source?: { label?: string; warnings?: string[]; bankName?: string; commit?: boolean }) {
-    const parsed = parseImport(text, nextHint);
+  async function applyText(text: string, nextHint: Hint, source?: { label?: string; warnings?: string[]; bankName?: string; commit?: boolean }) {
     setMessage("");
+    if (isSyncCode(text)) {
+      const decoded = await decodeSyncCode(text);
+      if (!decoded) {
+        setMessage("同步码解析失败，请确认复制完整。");
+        return;
+      }
+      setBackupPayload(decoded);
+      setDrafts(null);
+      setFileWarnings(["识别为刷题图鉴同步码。请选择「合并到现有题库」或「覆盖全部」。"]);
+      setFormatLabel("同步码");
+      return;
+    }
+    const parsed = parseImport(text, nextHint);
     if (parsed.kind === "backup") {
       setBackupPayload(parsed.payload);
       setDrafts(null);
@@ -119,7 +197,7 @@ export function ImportView() {
         setRaw(extracted.text);
         setHint("text");
         const title = file.name.replace(/\.[^.]+$/, "").trim();
-        applyText(extracted.text, "text", { label: "PDF", warnings: extracted.warnings, bankName: title, commit: true });
+        await applyText(extracted.text, "text", { label: "PDF", warnings: extracted.warnings, bankName: title, commit: true });
       } catch (error) {
         setDrafts(null);
         setBackupPayload(null);
@@ -135,7 +213,7 @@ export function ImportView() {
       setRaw(text);
       const nextHint: Hint = name.endsWith(".json") ? "json" : name.endsWith(".csv") || name.endsWith(".tsv") ? "csv" : name.endsWith(".md") || name.endsWith(".txt") ? "text" : hint;
       setHint(nextHint === hint ? hint : nextHint);
-      applyText(text, nextHint, { bankName: file.name.replace(/\.[^.]+$/, "").trim(), commit: true });
+      void applyText(text, nextHint, { bankName: file.name.replace(/\.[^.]+$/, "").trim(), commit: true });
     };
     reader.readAsText(file, "utf-8");
   }
@@ -153,13 +231,177 @@ export function ImportView() {
     place(drafts, bankName, bankMode);
   }
 
+  async function handleCopySyncCode() {
+    if (!state) return;
+    try {
+      const code = await encodeSyncCode(state);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+        setSyncNotice("同步码已复制到剪贴板！切到 Safari 或电脑浏览器后粘贴导入即可。");
+      } else {
+        setSyncInput(code);
+        setSyncNotice("已生成同步码到下方输入框，请全选复制后到目标浏览器粘贴。");
+      }
+    } catch {
+      const code = await encodeSyncCode(state);
+      setSyncInput(code);
+      setSyncNotice("自动复制受限，已生成同步码到下方输入框，请手动全选复制。");
+    }
+  }
+
+  async function handleParseSyncInput() {
+    if (!syncInput.trim()) {
+      setSyncNotice("请先粘贴从微信或另一台设备复制的同步码。");
+      return;
+    }
+    setSyncNotice("");
+    await applyText(syncInput, "auto");
+  }
+
+  const activeMistakeCount = activeBank
+    ? activeBank.questions.filter((q) => isActiveMistake(state.progress[progressKey(activeBank.id, q.id)])).length
+    : 0;
+
   return (
     <>
       <header className="page-head">
-        <p className="kicker">入库</p>
-        <h1>导入题库</h1>
-        <p className="deck">选中 JSON、CSV、TSV、纯文本或 PDF 后，能识别的题会直接入库。整库备份会连错题、笔记和复习进度一起带走。</p>
+        <p className="kicker">入库与同步</p>
+        <h1>导入与备份</h1>
+        <p className="deck">选中 JSON、CSV、TSV、纯文本或 PDF 后，能识别的题会直接入库。整库备份会连错题、笔记、背诵进度一起带走。</p>
       </header>
+
+      <section className="panel cloud-panel">
+        <div className="cloud-head">
+          <h2>云端自动同步（微信 ↔ 浏览器）</h2>
+          <span className={`cloud-badge is-${cloudSync.status}`}>
+            {cloudSync.status === "syncing"
+              ? "同步中…"
+              : cloudSync.status === "synced"
+                ? "已自动同步"
+                : cloudSync.status === "unconfigured"
+                  ? "待绑定 KV"
+                  : cloudSync.status === "error"
+                    ? "同步异常"
+                    : cloudSync.enabled
+                      ? "已开启"
+                      : "未开启"}
+          </span>
+        </div>
+        <p className="deck tight">
+          在微信和手机/电脑浏览器输入同一个自定义口令，做题、收藏与错题改动会自动同步到 Cloudflare KV，切换浏览器时自动合并最新进度。
+        </p>
+        <div className="sync-row">
+          <input
+            type={showCloudKey ? "text" : "password"}
+            value={cloudKeyInput}
+            onChange={(event) => setCloudKeyInput(event.target.value)}
+            placeholder="输入至少 4 位同步口令（如 my-study-2026）"
+            aria-label="云端同步口令"
+            autoComplete="off"
+          />
+          <button type="button" className="text-button subtle-action" onClick={() => setShowCloudKey((v) => !v)}>
+            {showCloudKey ? "隐藏" : "显示"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-small"
+            disabled={cloudSync.status === "syncing"}
+            onClick={() => void actions.enableCloudSync(cloudKeyInput)}
+          >
+            {cloudSync.enabled ? "保存并立即同步" : "开启自动同步"}
+          </button>
+        </div>
+        {cloudSync.enabled ? (
+          <div className="page-actions">
+            <button
+              type="button"
+              className="btn-ghost btn-small"
+              disabled={cloudSync.status === "syncing"}
+              onClick={() => void actions.syncCloudNow("smart")}
+            >
+              立即双向同步
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-small"
+              disabled={cloudSync.status === "syncing"}
+              onClick={() => void actions.syncCloudNow("push")}
+            >
+              上传覆盖云端
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-small"
+              disabled={cloudSync.status === "syncing"}
+              onClick={() => void actions.syncCloudNow("pull")}
+            >
+              从云端拉取覆盖
+            </button>
+            <button type="button" className="text-button subtle-action" onClick={() => actions.disconnectCloudSync()}>
+              关闭同步
+            </button>
+          </div>
+        ) : null}
+        {cloudSync.message || cloudSync.lastSyncedAt > 0 ? (
+          <p className="diff-note">
+            {cloudSync.message}
+            {cloudSync.lastSyncedAt > 0
+              ? `${cloudSync.message ? " · " : ""}上次同步：${new Date(cloudSync.lastSyncedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+              : ""}
+          </p>
+        ) : null}
+        <details className="cloud-setup">
+          <summary>Cloudflare Pages KV 绑定说明</summary>
+          <ol>
+            <li>
+              打开 Cloudflare 控制台 → <strong>Storage &amp; Databases → KV</strong>，确认已有命名空间 <code>SHUATI_SYNC_KV</code>。
+            </li>
+            <li>
+              进入 Pages 项目 → <strong>Settings → Bindings</strong>，Variable name 填 <code>SHUATI_SYNC_KV</code>。
+            </li>
+            <li>重新部署后，回到这里填口令即可自动同步。</li>
+          </ol>
+        </details>
+      </section>
+
+      <section className="panel sync-panel">
+        <h2>离线备份与手动同步码</h2>
+        <p className="deck tight">
+          微信内置浏览器与手机 Safari / Chrome 本地存储彼此隔离。点「复制同步码」后切到另一个浏览器粘贴，就能同步全部题库、错题、收藏与背诵进度。
+        </p>
+        <div className="page-actions">
+          <button type="button" className="btn btn-small" onClick={() => void handleCopySyncCode()}>
+            复制同步码
+          </button>
+          {activeBank && activeMistakeCount > 0 ? (
+            <button
+              type="button"
+              className="btn-ghost btn-small"
+              onClick={() =>
+                downloadText(
+                  `${activeBank.name}-错题本-${new Date().toISOString().slice(0, 10)}.md`,
+                  buildMistakesMarkdown(activeBank, state.progress),
+                  "text/markdown;charset=utf-8",
+                )
+              }
+            >
+              导出错题本 (.md)
+            </button>
+          ) : null}
+        </div>
+        <div className="sync-row">
+          <input
+            value={syncInput}
+            onChange={(event) => setSyncInput(event.target.value)}
+            placeholder="在此粘贴 SHUATI-SYNC-... 同步码"
+            aria-label="粘贴同步码"
+          />
+          <button type="button" className="btn-ghost btn-small" onClick={() => void handleParseSyncInput()}>
+            识别同步码
+          </button>
+        </div>
+        {syncNotice ? <p className="diff-note">{syncNotice}</p> : null}
+      </section>
 
       <section className="panel">
         <h2>格式</h2>
@@ -242,7 +484,7 @@ export function ImportView() {
         <span>或直接粘贴</span>
         <textarea value={raw} onChange={(event) => setRaw(event.target.value)} rows={8} placeholder="把题目或 JSON 粘在这里" />
       </label>
-      <button type="button" className="btn" onClick={() => applyText(raw, hint, { commit: true })}>
+      <button type="button" className="btn" onClick={() => void applyText(raw, hint, { commit: true })}>
         导入
       </button>
 

@@ -53,7 +53,7 @@ export function MistakeBook() {
       <div className="loading-copy">
         <p className="kicker">勘误</p>
         <h1>错题本</h1>
-        <p className="deck">正在翻到错题。</p>
+        <p className="deck">正在加载错题…</p>
       </div>
     );
   }

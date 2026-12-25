@@ -11,7 +11,7 @@ import { useAtlas } from "./AtlasProvider";
 import { QuestionEditor } from "./QuestionEditor";
 import { StatusMark } from "./StatusMark";
 
-type StatusFilter = "all" | "new" | "wrong" | "due" | "mastered";
+type StatusFilter = "all" | "new" | "starred" | "wrong" | "due" | "mastered";
 
 export function HomeCatalog() {
   const { ready, state, activeBank, now, storageError, actions } = useAtlas();
@@ -56,8 +56,10 @@ export function HomeCatalog() {
       .map((question, index) => ({ question, index }))
       .filter(({ question }) => {
         if (typeFilter !== "all" && question.type !== typeFilter) return false;
-        const status = masteryStatus(state.progress[progressKey(activeBank.id, question.id)], now);
+        const record = state.progress[progressKey(activeBank.id, question.id)];
+        const status = masteryStatus(record, now);
         if (statusFilter === "new" && status !== "new") return false;
+        if (statusFilter === "starred" && !record?.starred) return false;
         if (statusFilter === "wrong" && status !== "wrong" && status !== "due") return false;
         if (statusFilter === "due" && status !== "due") return false;
         if (statusFilter === "mastered" && status !== "mastered") return false;
@@ -243,6 +245,7 @@ export function HomeCatalog() {
             <span>正确率 {formatPercent(stats.accuracy)}</span>
             {stats.activeMistakes > 0 ? <span className="metric-bad">错题 {stats.activeMistakes}</span> : <span>错题 0</span>}
             {stats.due > 0 ? <span className="metric-due">待复习 {stats.due}</span> : <span>待复习 0</span>}
+            {counts.starred > 0 ? <span className="metric-star">收藏 {counts.starred}</span> : null}
           </p>
         </div>
 
@@ -263,6 +266,11 @@ export function HomeCatalog() {
           <Link className="btn-ghost" href="/practice?mode=random&autostart=1">
             随机刷题
           </Link>
+          {counts.starred > 0 ? (
+            <Link className="btn-ghost" href="/practice?mode=starred&autostart=1">
+              只刷收藏 ({counts.starred})
+            </Link>
+          ) : null}
           <Link className="btn-ghost" href="/practice?mode=drill&autostart=1">
             今日纠错卷
           </Link>
@@ -336,6 +344,9 @@ export function HomeCatalog() {
             <FilterChip pressed={statusFilter === "new"} onClick={() => setStatusFilter("new")}>
               未刷 <span className="chip-count">{counts.new}</span>
             </FilterChip>
+            <FilterChip pressed={statusFilter === "starred"} onClick={() => setStatusFilter("starred")}>
+              已收藏 <span className="chip-count">{counts.starred}</span>
+            </FilterChip>
             <FilterChip pressed={statusFilter === "wrong"} onClick={() => setStatusFilter("wrong")}>
               错题 <span className="chip-count">{counts.wrong}</span>
             </FilterChip>
@@ -375,12 +386,14 @@ export function HomeCatalog() {
 
       {rows.length === 0 ? (
         <p className="empty">
-          {activeBank.questions.length === 0 ? "这个题库还是空的。可以导入题目，或点「+ 加一题」。" : "没有匹配的题目，试试清空搜索或重置筛选。"}
+          {activeBank.questions.length === 0 ? "当前题库还是空的，可以点击「+ 加一题」或前往导入页添加。" : "没有匹配的题目，试试清空搜索或重置筛选。"}
         </p>
       ) : (
         <ol className="ledger">
           {rows.map(({ question, index }) => {
-            const status = masteryStatus(state.progress[progressKey(activeBank.id, question.id)], now);
+            const record = state.progress[progressKey(activeBank.id, question.id)];
+            const status = masteryStatus(record, now);
+            const starred = Boolean(record?.starred);
             return (
               <li key={question.id} className="q-row">
                 <span className="q-no num">{String(index + 1).padStart(2, "0")}</span>
@@ -395,7 +408,18 @@ export function HomeCatalog() {
                     <StatusMark status={status} />
                   </span>
                 </div>
-                <div className="q-actions">
+                <div className={starred ? "q-actions has-star" : "q-actions"}>
+                  <button
+                    type="button"
+                    className={starred ? "star-btn is-starred" : "star-btn"}
+                    aria-pressed={starred}
+                    aria-label={starred ? "取消收藏" : "标星收藏"}
+                    onClick={() => actions.toggleStar(activeBank.id, question.id)}
+                  >
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill={starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polygon points="12 2.8 14.9 8.7 21.4 9.6 16.7 14.2 17.8 20.6 12 17.5 6.2 20.6 7.3 14.2 2.6 9.6 9.1 8.7 12 2.8" />
+                    </svg>
+                  </button>
                   <Link href={`/practice?mode=single&qid=${question.id}&autostart=1`}>练</Link>
                   <button type="button" onClick={() => setEditor(question)}>
                     编辑
@@ -459,11 +483,20 @@ function FilterChip({ pressed, onClick, children }: { pressed: boolean; onClick:
 }
 
 function countStatuses(questions: Question[], bankId: string, progress: Record<string, QuestionProgress>, now: number) {
-  const counts: Record<MasteryStatus, number> = { new: 0, practicing: 0, wrong: 0, due: 0, mastered: 0 };
+  const counts: Record<MasteryStatus, number> & { starred: number } = {
+    new: 0,
+    practicing: 0,
+    wrong: 0,
+    due: 0,
+    mastered: 0,
+    starred: 0,
+  };
   for (const question of questions) {
-    const status = masteryStatus(progress[progressKey(bankId, question.id)], now);
+    const record = progress[progressKey(bankId, question.id)];
+    const status = masteryStatus(record, now);
     counts[status] += 1;
     if (status === "due") counts.wrong += 1;
+    if (record?.starred) counts.starred += 1;
   }
   return counts;
 }
